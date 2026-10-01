@@ -11,6 +11,8 @@ SECRET_KEYS = {"gemini_api_key", "runpod_api_key", "telegram_bot_token"}
 
 DEFAULTS = {
     "gemini_api_key": "",
+    "gemini_model": "gemini-flash-latest",
+    "gemini_fallback_model": "gemini-flash-lite-latest",
     "comfyui_url": "http://127.0.0.1:8188",
     "runpod_api_key": "",
     "telegram_bot_token": "",

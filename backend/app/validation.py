@@ -77,11 +77,11 @@ def video_missing(session: Session, video: Video) -> list[dict]:
     need("story_mode", "Hikaye modu", video.story_mode in options.STORY_MODES)
     if video.story_mode == "manuel":
         need("manual_story", "Kendi hikayen", bool(video.manual_story.strip()))
-    need("story_approved", "Hikaye onayı (Onay 1)", video.status not in ("hikaye_onayi",))
+    need("story_approved", "Hikaye onayı (Onay 1)", video.status not in options.STORY_STATUSES)
     need(
         "storyboard_approved",
         "Storyboard onayı (Onay 2)",
-        video.status not in ("hikaye_onayi", "storyboard_onayi"),
+        video.status not in (*options.STORY_STATUSES, "storyboard_onayi"),
     )
     need("music_approved", "Müzik onayı", video.music_approved and bool(video.music_path))
     return missing

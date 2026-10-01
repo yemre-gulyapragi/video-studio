@@ -33,7 +33,7 @@ export default function Sidebar() {
           {item.label}
         </Link>
       ))}
-      <div className="mt-auto px-3 text-xs text-slate-500">Faz 1 · sahte üretim</div>
+      <div className="mt-auto px-3 text-xs text-slate-500">Faz 2 · gerçek hikaye, sahte üretim</div>
     </nav>
   );
 }

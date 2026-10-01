@@ -10,6 +10,7 @@ import { useLoad } from "@/lib/useLoad";
 const GROUPS = [
   { title: "Üretimde ve kuyrukta", statuses: ["uretiliyor", "kuyrukta"] },
   { title: "Duraklatılan", statuses: ["duraklatildi"] },
+  { title: "Hikayesi yazılan", statuses: ["hikaye_yaziliyor", "hikaye_hatasi"] },
   { title: "Onay bekleyen", statuses: ["hikaye_onayi", "storyboard_onayi", "muzik_bekliyor", "hazir"] },
   { title: "Biten", statuses: ["tamamlandi", "iptal", "hata"] },
 ];

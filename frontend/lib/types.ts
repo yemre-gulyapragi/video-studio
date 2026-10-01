@@ -51,11 +51,21 @@ export type Character = {
   missing: string[];
 };
 
-export type Scene = {
+export type SceneFields = {
+  setting: string;
+  description: string;
+  /** null ve replik doluysa konuşan anlatıcıdır. */
+  speaker_character_id: number | null;
+  line: string;
+  emotion: string;
+  camera: string;
+  kind: "video" | "kamera";
+};
+
+export type Scene = SceneFields & {
   id: number;
   order: number;
-  description: string;
-  kind: "video" | "kamera";
+  speaker_name: string;
   status: "bekliyor" | "tamamlandi";
 };
 
@@ -66,6 +76,10 @@ export type Video = {
   topic: string;
   story_mode: string | null;
   manual_story: string;
+  title: string;
+  story_summary: string;
+  story_note: string;
+  story_model: string;
   script: string;
   status: string;
   status_label: string;
@@ -80,12 +94,14 @@ export type Video = {
   error: string;
   missing: Missing[];
   created_at: string;
+  updated_at: string;
   scenes?: Scene[];
 };
 
 export type Dashboard = {
   status_counts: Record<string, number>;
   waiting_approval: number;
+  writing: number;
   in_queue: number;
   paused: number;
   done: number;

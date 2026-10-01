@@ -67,7 +67,10 @@ export default function NewVideoForm() {
         </div>
 
         {bulk ? (
-          <Field label="Konular" hint="Her satır bir konu. Hikayeleri yapay zeka yazar; her video için iki onay yine zorunlu.">
+          <Field
+            label="Konular"
+            hint="Her satır bir konu. Gemini hikayeleri sırayla yazar; her biri ayrı ayrı Onay 1 ve Onay 2 bekler."
+          >
             <textarea rows={8} className="input" value={topics} onChange={(e) => setTopics(e.target.value)} />
           </Field>
         ) : (
@@ -77,12 +80,15 @@ export default function NewVideoForm() {
             </Field>
             <Field label="Hikaye modu">
               <select className="input" value={storyMode} onChange={(e) => setStoryMode(e.target.value as "ai" | "manuel")}>
-                <option value="ai">Yapay zeka yazar (Faz 2&apos;de Gemini)</option>
+                <option value="ai">Yapay zeka yazar (Gemini)</option>
                 <option value="manuel">Kendim yazarım</option>
               </select>
             </Field>
             {storyMode === "manuel" && (
-              <Field label="Hikayen" hint="Sistem bunu sahnelere böler.">
+              <Field
+                label="Hikayen"
+                hint="Gemini olay örgüsüne ve repliklere dokunmadan sahnelere böler; gerekirse süreye sığdırmak için kısaltır."
+              >
                 <textarea rows={10} className="input" value={manualStory} onChange={(e) => setManualStory(e.target.value)} />
               </Field>
             )}

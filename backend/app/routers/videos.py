@@ -1,15 +1,14 @@
-import math
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from app import options
+from app import options, story
 from app.db import get_session
 from app.files import AUDIO_TYPES, delete_file, save_upload
-from app.models import Scene, Video, Workflow, now
-from app.validation import estimate_minutes, video_missing, workflow_characters
+from app.models import Character, Scene, Video, Workflow, now
+from app.validation import estimate_minutes, video_missing
 
 router = APIRouter(prefix="/api/videos", tags=["videolar"])
 
@@ -27,8 +26,24 @@ class BulkIn(BaseModel):
     story_mode: str = "ai"
 
 
-class ScriptIn(BaseModel):
-    script: str
+class SceneIn(BaseModel):
+    setting: str = ""
+    description: str = ""
+    speaker_character_id: Optional[int] = None
+    line: str = ""
+    emotion: str = ""
+    camera: str = ""
+    kind: str = "kamera"
+
+
+class StoryIn(BaseModel):
+    title: str = ""
+    story_summary: str = ""
+    scenes: list[SceneIn]
+
+
+class RewriteIn(BaseModel):
+    note: str = ""
 
 
 def serialize(session: Session, v: Video, with_scenes: bool = False) -> dict:
@@ -40,8 +55,17 @@ def serialize(session: Session, v: Video, with_scenes: bool = False) -> dict:
         "missing": video_missing(session, v),
     }
     if with_scenes:
+        names = {c.id: c.name for c in session.exec(select(Character)).all()}
         scenes = session.exec(select(Scene).where(Scene.video_id == v.id).order_by(Scene.order)).all()
-        data["scenes"] = [s.model_dump() for s in scenes]
+        data["scenes"] = [
+            {
+                **s.model_dump(),
+                "speaker_name": names.get(s.speaker_character_id, "")
+                if s.speaker_character_id
+                else (options.NARRATOR_LABEL if s.line else ""),
+            }
+            for s in scenes
+        ]
     return data
 
 
@@ -52,20 +76,6 @@ def get_or_404(session: Session, video_id: int) -> Video:
     return v
 
 
-def mock_script(session: Session, wf: Workflow, video: Video) -> str:
-    """Faz 2'de Gemini bunun yerini alır."""
-    if video.story_mode == "manuel":
-        return video.manual_story
-    names = ", ".join(c.name for c in workflow_characters(session, wf.id)) or "karakterler"
-    return (
-        f"[Taslak senaryo – Faz 2'de Gemini yazacak]\n\n"
-        f"Konu: {video.topic}\n"
-        f"Karakterler: {names}\n"
-        f"Süre: {options.DURATIONS.get(wf.duration_sec or 0, '?')} · "
-        f"Dil: {options.LANGUAGES.get(wf.language or '', '?')}"
-    )
-
-
 def touch(v: Video, status: Optional[str] = None) -> None:
     if status:
         v.status = status
@@ -73,8 +83,9 @@ def touch(v: Video, status: Optional[str] = None) -> None:
 
 
 def create_one(session: Session, wf: Workflow, topic: str, story_mode: Optional[str], manual: str) -> Video:
+    if story_mode == "manuel" and not manual.strip():
+        raise HTTPException(400, "Kendim yazarım modunda hikaye metni boş olamaz")
     v = Video(workflow_id=wf.id, topic=topic.strip(), story_mode=story_mode, manual_story=manual)
-    v.script = mock_script(session, wf, v)
     v.est_minutes = estimate_minutes(wf)
     session.add(v)
     return v
@@ -118,18 +129,38 @@ def create_bulk(data: BulkIn, session: Session = Depends(get_session)):
     topics = [t.strip() for t in data.topics if t.strip()]
     if not topics:
         raise HTTPException(400, "En az bir konu gir")
-    videos = [create_one(session, wf, t, data.story_mode, "") for t in topics]
+    videos = [create_one(session, wf, t, "ai", "") for t in topics]
     session.commit()
     return [serialize(session, v) for v in videos]
 
 
-@router.put("/{video_id}/script")
-def update_script(video_id: int, data: ScriptIn, session: Session = Depends(get_session)):
+@router.put("/{video_id}/story")
+def update_story(video_id: int, data: StoryIn, session: Session = Depends(get_session)):
     v = get_or_404(session, video_id)
     if v.status != "hikaye_onayi":
         raise HTTPException(409, "Senaryo yalnızca hikaye onayı aşamasında düzenlenir")
-    v.script = data.script
+    if not data.scenes:
+        raise HTTPException(400, "En az bir sahne olmalı")
+    wf = session.get(Workflow, v.workflow_id)
+    story.replace_scenes(session, v, wf, [s.model_dump() for s in data.scenes], by_name=False)
+    v.title = data.title.strip()
+    v.story_summary = data.story_summary.strip()
+    v.script = story.render_script(session, v)
     touch(v)
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
+@router.post("/{video_id}/rewrite")
+def rewrite_story(video_id: int, data: RewriteIn, session: Session = Depends(get_session)):
+    v = get_or_404(session, video_id)
+    if v.status not in ("hikaye_onayi", "hikaye_hatasi"):
+        raise HTTPException(409, "Yalnızca onaylanmamış hikaye yeniden yazılır")
+    v.story_note = data.note.strip()
+    v.error = ""
+    touch(v, "hikaye_yaziliyor")
     session.add(v)
     session.commit()
     session.refresh(v)
@@ -141,20 +172,9 @@ def approve_story(video_id: int, session: Session = Depends(get_session)):
     v = get_or_404(session, video_id)
     if v.status != "hikaye_onayi":
         raise HTTPException(409, "Video hikaye onayı aşamasında değil")
-    wf = session.get(Workflow, v.workflow_id)
-    count = max(1, math.ceil((wf.duration_sec or 30) / options.SECONDS_PER_SCENE))
-    for old in session.exec(select(Scene).where(Scene.video_id == v.id)):
-        session.delete(old)
-    for i in range(count):
-        kind = "video" if wf.scene_mode == "tam" or i % 2 == 0 else "kamera"
-        session.add(
-            Scene(
-                video_id=v.id,
-                order=i + 1,
-                description=f"Sahne {i + 1} (taslak – Faz 2'de senaryodan gelecek)",
-                kind=kind,
-            )
-        )
+    if not session.exec(select(Scene).where(Scene.video_id == v.id)).first():
+        raise HTTPException(409, "Onaylanacak sahne yok")
+    v.script = story.render_script(session, v)
     touch(v, "storyboard_onayi")
     session.add(v)
     session.commit()

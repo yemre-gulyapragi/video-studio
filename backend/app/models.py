@@ -56,8 +56,12 @@ class Video(SQLModel, table=True):
     topic: str = ""
     story_mode: Optional[str] = None
     manual_story: str = ""
-    script: str = ""
-    status: str = "hikaye_onayi"
+    title: str = ""
+    story_summary: str = ""
+    story_note: str = ""  # son "notla yeniden yazdır" isteği
+    story_model: str = ""  # hikayeyi yazan Gemini modeli
+    script: str = ""  # sahnelerden üretilen okunur metin (senaryo.txt)
+    status: str = "hikaye_yaziliyor"
     music_brief: str = ""
     music_path: Optional[str] = None
     music_approved: bool = False
@@ -76,7 +80,9 @@ class Scene(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     video_id: int = Field(foreign_key="video.id", index=True)
     order: int = 0
-    description: str = ""
+    setting: str = ""  # ortam
+    description: str = ""  # görsel tarif
+    # Boşsa ve replik varsa konuşan anlatıcıdır.
     speaker_character_id: Optional[int] = Field(default=None, foreign_key="character.id")
     line: str = ""
     emotion: str = ""

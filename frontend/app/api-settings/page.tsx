@@ -24,9 +24,21 @@ export default function ApiSettingsPage() {
         {(s) => (
           <>
             <Card className="flex flex-col gap-4">
-              <Field label="Gemini API anahtarı" hint="Hikaye ve senaryo için (Faz 2). Yalnızca bu bilgisayarda saklanır.">
-                <SecretInput s={s} name="gemini_api_key" placeholder="AIza..." />
+              <Field label="Gemini API anahtarı" hint="Hikaye ve senaryo için. Yalnızca bu bilgisayarda saklanır.">
+                <SecretInput s={s} name="gemini_api_key" placeholder="Google AI Studio anahtarı" />
               </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="Gemini modeli" hint="Önce bu denenir.">
+                  <input className="input" value={s.values.gemini_model ?? ""} onChange={(e) => s.set("gemini_model", e.target.value)} />
+                </Field>
+                <Field label="Yedek model" hint="Ana model yoğunsa veya kotası bittiyse.">
+                  <input
+                    className="input"
+                    value={s.values.gemini_fallback_model ?? ""}
+                    onChange={(e) => s.set("gemini_fallback_model", e.target.value)}
+                  />
+                </Field>
+              </div>
               <Field label="ComfyUI adresi" hint="Yerel görsel ve video motoru (Faz 3).">
                 <input className="input" value={s.values.comfyui_url ?? ""} onChange={(e) => s.set("comfyui_url", e.target.value)} />
               </Field>

@@ -55,6 +55,8 @@ SCENE_MODES = {
 STORY_MODES = {"ai": "Yapay zeka yazar", "manuel": "Kendim yazarım"}
 
 VIDEO_STATUSES = {
+    "hikaye_yaziliyor": "Hikaye yazılıyor",
+    "hikaye_hatasi": "Hikaye yazılamadı",
     "hikaye_onayi": "Hikaye onayı bekliyor",
     "storyboard_onayi": "Storyboard onayı bekliyor",
     "muzik_bekliyor": "Müzik bekliyor",
@@ -68,6 +70,12 @@ VIDEO_STATUSES = {
 }
 
 SECONDS_PER_SCENE = 7
+
+# Hikaye aşaması (Onay 1 dahil). Bu durumlarda sahneler düzenlenebilir veya yeniden yazılır.
+STORY_STATUSES = ("hikaye_yaziliyor", "hikaye_hatasi", "hikaye_onayi")
+
+NARRATOR_LABEL = "Anlatıcı"
+NO_SPEAKER_LABEL = "Konuşma yok"
 
 
 def all_options() -> dict:

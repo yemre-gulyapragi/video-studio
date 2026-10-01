@@ -1,0 +1,96 @@
+"""Gemini REST istemcisi. Yapılandırılmış (JSON şemalı) çıktı ister.
+
+Ücretsiz katmanda 429 (kota) ve 503 (yoğunluk) sık görülür: aynı modeli kısa
+beklemelerle tekrar dener, olmazsa yedek modele geçer.
+"""
+
+import json
+import logging
+import time
+from typing import Callable
+
+import httpx
+
+log = logging.getLogger("videostudio.gemini")
+
+URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+BACKOFF_SECONDS = (3, 8)
+
+sleep: Callable[[float], None] = time.sleep
+
+
+class GeminiError(Exception):
+    pass
+
+
+def _error_message(response: httpx.Response) -> str:
+    try:
+        return response.json()["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return response.text[:300]
+
+
+def _parse(body: dict) -> dict:
+    candidates = body.get("candidates") or []
+    if not candidates:
+        reason = (body.get("promptFeedback") or {}).get("blockReason", "bilinmiyor")
+        raise GeminiError(f"Gemini yanıt üretmedi (engel: {reason})")
+    candidate = candidates[0]
+    parts = (candidate.get("content") or {}).get("parts") or []
+    raw = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    if not raw:
+        raise GeminiError(f"Gemini boş yanıt döndü (bitiş nedeni: {candidate.get('finishReason', '?')})")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise GeminiError(f"Gemini geçersiz JSON döndü: {exc}") from exc
+
+
+def generate_json(
+    api_key: str,
+    models: list[str],
+    system: str,
+    prompt: str,
+    schema: dict,
+    timeout: float = 180,
+) -> tuple[dict, str]:
+    """(veri, kullanılan model) döndürür."""
+    if not api_key:
+        raise GeminiError("Gemini API anahtarı yok. API / Motor Ayarları'ndan ekle.")
+    payload = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema,
+            "temperature": 0.9,
+        },
+    }
+    last_error = "Gemini'ye ulaşılamadı"
+    for model in dict.fromkeys(m for m in models if m):
+        for attempt, wait in enumerate((0, *BACKOFF_SECONDS)):
+            if wait:
+                sleep(wait)
+            try:
+                response = httpx.post(
+                    URL.format(model=model),
+                    headers={"x-goog-api-key": api_key},
+                    json=payload,
+                    timeout=timeout,
+                )
+            except httpx.HTTPError as exc:
+                last_error = f"Bağlantı hatası ({model}): {exc}"
+                continue
+            if response.status_code == 200:
+                return _parse(response.json()), model
+            message = _error_message(response)
+            last_error = f"{model}: {response.status_code} {message}"
+            log.warning("Gemini %s deneme %d: %s", model, attempt + 1, last_error)
+            if response.status_code == 429 and "per day" in message.lower():
+                break  # günlük kota bitti; beklemek işe yaramaz
+            if response.status_code in (401, 403):
+                raise GeminiError(f"Gemini anahtarı reddedildi: {message}")
+            if response.status_code not in RETRY_STATUSES:
+                break  # 400/404: bu model olmaz, yedeğe geç
+    raise GeminiError(last_error)

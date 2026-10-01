@@ -7,9 +7,12 @@ import { api, fileUrl, formatMinutes, getOptions } from "@/lib/api";
 import { desktop, useHasDesktop } from "@/lib/desktop";
 import type { Options, Video, Workflow } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
+import StoryStep from "./StoryStep";
 
 const ORDER = ["hikaye_onayi", "storyboard_onayi", "muzik_bekliyor", "hazir", "kuyrukta", "uretiliyor", "tamamlandi"];
-const LIVE = new Set(["kuyrukta", "uretiliyor"]);
+const STORY = new Set(["hikaye_yaziliyor", "hikaye_hatasi", "hikaye_onayi"]);
+const PRODUCING = new Set(["kuyrukta", "uretiliyor"]);
+const LIVE = new Set([...PRODUCING, "hikaye_yaziliyor"]);
 
 function Step({ n, title, state, children }: { n: number; title: string; state: "done" | "active" | "later"; children?: ReactNode }) {
   const ring = { done: "bg-emerald-600", active: "bg-indigo-500", later: "bg-slate-700" }[state];
@@ -33,7 +36,6 @@ export default function VideoView() {
   const { data: video, setData: setVideo, reload } = useLoad<Video>(id ? `/api/videos/${id}` : null, polling ? 1500 : undefined);
   const { data: wf } = useLoad<Workflow>(video ? `/api/workflows/${video.workflow_id}` : null);
   const [options, setOptions] = useState<Options | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const hasDesktop = useHasDesktop();
 
@@ -47,21 +49,17 @@ export default function VideoView() {
   if (!id) return <p className="text-sm text-slate-400">Video seçilmedi.</p>;
   if (!video || !options) return <p className="text-sm text-slate-400">Yükleniyor...</p>;
 
-  const script = draft ?? video.script;
-  const setScript = setDraft;
-
   const act = async (action: () => Promise<Video>) => {
     try {
       setError(null);
       setVideo(await action());
-      setDraft(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       await reload();
     }
   };
 
-  const idx = ORDER.indexOf(video.status);
+  const idx = ORDER.indexOf(STORY.has(video.status) ? "hikaye_onayi" : video.status);
   const stateOf = (status: string): "done" | "active" | "later" => {
     const s = ORDER.indexOf(status);
     if (idx < 0) return s <= ORDER.indexOf("uretiliyor") ? "done" : "later";
@@ -78,36 +76,15 @@ export default function VideoView() {
       <PageHeader title={video.topic || "(konu yok)"}>
         <StatusBadge status={video.status} label={video.status_label} />
       </PageHeader>
-      <p className="-mt-4 mb-6 text-sm text-slate-400">{video.workflow_name}</p>
+      <p className="-mt-4 mb-6 text-sm text-slate-400">
+        {video.workflow_name}
+        {video.story_mode === "manuel" && " · kendi hikayen"}
+      </p>
       <ErrorText error={error} />
 
-      <div className="mt-2 flex max-w-4xl flex-col gap-4">
+      <div className="mt-2 flex max-w-5xl flex-col gap-4">
         <Step n={1} title="Hikaye onayı (Onay 1)" state={stateOf("hikaye_onayi")}>
-          {video.status === "hikaye_onayi" ? (
-            <div className="flex flex-col gap-3">
-              <textarea rows={10} className="input font-mono" value={script} onChange={(e) => setScript(e.target.value)} />
-              <div className="flex gap-2">
-                <Button variant="ghost" onClick={() => act(() => api.put(`/api/videos/${video.id}/script`, { script }))}>
-                  Düzenlemeyi kaydet
-                </Button>
-                <Button variant="ghost" disabled title="Faz 2'de Gemini ile">
-                  Yeniden yazdır (Faz 2)
-                </Button>
-                <Button
-                  onClick={() =>
-                    act(async () => {
-                      await api.put(`/api/videos/${video.id}/script`, { script });
-                      return api.post<Video>(`/api/videos/${video.id}/approve-story`);
-                    })
-                  }
-                >
-                  Hikayeyi onayla
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-sm text-slate-400">{video.script}</pre>
-          )}
+          <StoryStep key={`${video.status}-${video.updated_at}`} video={video} wf={wf} act={act} />
         </Step>
 
         <Step n={2} title="Storyboard onayı (Onay 2)" state={stateOf("storyboard_onayi")}>
@@ -126,6 +103,7 @@ export default function VideoView() {
                     {s.kind === "video" ? "video" : "kamera hareketi"}
                   </span>
                 </div>
+                {s.description && <p className="line-clamp-3 text-xs text-slate-500">{s.description}</p>}
               </div>
             ))}
           </div>
@@ -198,7 +176,7 @@ export default function VideoView() {
             ))}
           </div>
           <div className="flex gap-2">
-            {LIVE.has(video.status) && (
+            {PRODUCING.has(video.status) && (
               <Button variant="ghost" onClick={() => act(() => api.post(`/api/videos/${video.id}/pause`))}>
                 Duraklat
               </Button>
@@ -206,14 +184,14 @@ export default function VideoView() {
             {video.status === "duraklatildi" && (
               <Button onClick={() => act(() => api.post(`/api/videos/${video.id}/resume`))}>Devam et</Button>
             )}
-            {[...LIVE, "duraklatildi"].includes(video.status) && (
+            {[...PRODUCING, "duraklatildi"].includes(video.status) && (
               <Button variant="danger" onClick={() => act(() => api.post(`/api/videos/${video.id}/cancel`))}>
                 İptal
               </Button>
             )}
           </div>
           {video.error && <p className="mt-2 text-sm text-rose-400">{video.error}</p>}
-          <p className="mt-2 text-xs text-slate-500">Faz 1&apos;de üretim sahtedir: sahneler sırayla tamamlanır, video dosyası çıkmaz.</p>
+          <p className="mt-2 text-xs text-slate-500">Üretim hâlâ sahte: sahneler sırayla tamamlanır, video dosyası çıkmaz (gerçek görsel Faz 3, ses ve video Faz 4-5).</p>
         </Step>
 
         {video.status === "tamamlandi" && (

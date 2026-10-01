@@ -541,6 +541,7 @@ Bu kararlar o gün dosyaya yazılamadı (ödeme hatası). 1 Ekim 2026'da işlend
 - Bulut yalnızca kullanıcı o iş için “Buluta gönder” derse çalışır. Kapanış, süre, hata ve meşguliyet otomatik devir yapmaz. Gönderilen video baştan sona tek işçide biter.
 - Aylık harcama tavanı yoktur. Dashboard tutarı gösterir ve uyarı verir. Limitle bulut işçisini kapatan kural yoktur.
 - Masaüstü kabuğu **Electron** (1 Ekim kararı; Tauri için gereken Rust bu makinede yok). Ses modeli adayı Chatterbox Multilingual'dır; kurulumda lisans doğrulanır.
+- Hikaye modeli (Faz 2): önce `gemini-flash-latest`, yoğunsa veya kotası bittiyse `gemini-flash-lite-latest`. İkisi de API / Motor Ayarları'ndan değiştirilebilir. Gemini her sahneyi JSON şemasıyla döndürür: konuşmacı (yalnızca workflow karakterleri, anlatıcı veya "konuşma yok"), replik (video dilinde), görsel tarif, ortam, duygu, kamera ve sahne tipi (video veya kamera hareketi). Görsel tarif, ortam, duygu ve kamera Türkçe yazılır.
 
 ### Bilinçli olarak ertelenenler
 - Aylık ekran kartlı sunucu (EniyiSunucum, KavesNET, SistemDC, Hetzner fiyatları bölüme 17'de).
