@@ -1,0 +1,29 @@
+{
+  "tts": {
+    "dir": "chatterbox-multilingual",
+    "repo": "ResembleAI/chatterbox",
+    "revision": "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18",
+    "license": "MIT",
+    "files": {
+      "ve.pt": 5698626,
+      "t3_mtl23ls_v2.safetensors": 2143989752,
+      "s3gen.pt": 1057165844,
+      "grapheme_mtl_merged_expanded_v1.json": 69989,
+      "conds.pt": 107374,
+      "Cangjie5_TC.json": 1920163
+    }
+  },
+  "whisper": {
+    "dir": "faster-whisper-large-v3-turbo",
+    "repo": "dropbox-dash/faster-whisper-large-v3-turbo",
+    "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+    "license": "MIT",
+    "files": {
+      "config.json": 2263,
+      "model.bin": 1617884929,
+      "preprocessor_config.json": 340,
+      "tokenizer.json": 2710337,
+      "vocabulary.json": 1068114
+    }
+  }
+}

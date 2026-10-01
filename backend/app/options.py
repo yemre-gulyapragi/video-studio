@@ -73,10 +73,34 @@ VIDEO_STATUSES = {
 
 SECONDS_PER_SCENE = 7
 
+PRODUCTION_STAGES = {
+    "ses": "Seslendirme",
+    "altyazi": "Altyazı zamanlaması",
+    "klip": "Sahne klipleri",
+    "birlestirme": "Birleştirme",
+}
+
+MUSIC_MOODS = {
+    "neseli": "Neşeli",
+    "sakin": "Sakin",
+    "duygusal": "Duygusal",
+    "heyecanli": "Heyecanlı",
+    "gerilimli": "Gerilimli",
+    "gizemli": "Gizemli",
+    "epik": "Epik",
+    "komik": "Komik",
+    "romantik": "Romantik",
+    "huzunlu": "Hüzünlü",
+}
+
+MUSIC_TEMPOS = {"yavas": "Yavaş", "orta": "Orta", "hizli": "Hızlı"}
+
 # Hikaye aşaması (Onay 1 dahil). Bu durumlarda sahneler düzenlenebilir veya yeniden yazılır.
 STORY_STATUSES = ("hikaye_yaziliyor", "hikaye_hatasi", "hikaye_onayi")
 # Storyboard aşaması (Onay 2 dahil).
 STORYBOARD_STATUSES = ("gorsel_uretiliyor", "gorsel_hatasi", "storyboard_onayi")
+# Müzik atanabilen durumlar: müzik adımı ve kontrol ekranı.
+MUSIC_STATUSES = ("muzik_bekliyor", "hazir")
 
 NARRATOR_LABEL = "Anlatıcı"
 NO_SPEAKER_LABEL = "Konuşma yok"
@@ -97,4 +121,7 @@ def all_options() -> dict:
         "scene_modes": pairs(SCENE_MODES),
         "story_modes": pairs(STORY_MODES),
         "video_statuses": pairs(VIDEO_STATUSES),
+        "production_stages": pairs(PRODUCTION_STAGES),
+        "music_moods": pairs(MUSIC_MOODS),
+        "music_tempos": pairs(MUSIC_TEMPOS),
     }

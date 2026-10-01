@@ -1,21 +1,39 @@
-"""Sahte (mock) laptop işçisi. Gerçek model yok; sahneleri sırayla tamamlar.
+"""Laptop işçisi: onaylı storyboard ve müzikten final videoyu üretir.
 
-Faz 4 ve 5'te her sahne adımı gerçek üretimle değişecek. Durum makinesi aynı kalır.
+Aşamalar (6 GB'ta aynı anda tek model, aşama aşama):
+  1. ses         tüm replikler Chatterbox ile karakter sesinden
+  2. altyazi     faster-whisper kelime zamanları (metin senaryodan)
+  3. klip        her sahne görselden kamera hareketli klip (FFmpeg)
+  4. birlestirme geçişler, ses izi, müzik (konuşmada kısılır), altyazı, çıktı klasörü
+Her replik ve klip bittiği anda diske yazılır. Duraklatılan, iptal edilen veya kapanan
+iş, uygulama açılınca kalan parçadan devam eder. Gerçek video klipler ve dudak
+senkronu Faz 5'te 3. aşamaya eklenir; şimdilik "video" sahneleri de kamera hareketidir.
 """
 
 import asyncio
+import json
 import logging
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app.db import engine
-from app.models import Scene, Video, Worker, Workflow, now
+from app import media, options, subtitles, voice
+from app.db import UPLOAD_DIR, engine
+from app.models import Character, Scene, Video, Worker, Workflow, now
+from app.routers.settings import read_all
 
 log = logging.getLogger("videostudio.worker")
 TICK_SECONDS = 1.5
+STAGE_WEIGHTS = {"ses": 0.4, "altyazi": 0.15, "klip": 0.3, "birlestirme": 0.15}
+STRONG = ("heyecan", "korku", "öfke", "kızgın", "şaşkın", "coşku", "panik", "sevinç", "neşe", "çığlık")
+CALM = ("sakin", "hüzün", "üzgün", "huzur", "yorgun", "düşünceli", "fısıl", "uykulu")
+
+
+class Stopped(Exception):
+    pass
 
 
 def slug(text: str) -> str:
@@ -36,7 +54,7 @@ def ensure_laptop_worker(session: Session) -> Worker:
 
 
 def recover_interrupted() -> None:
-    """Uygulama kapanırken üretimde kalan işler kuyruğa döner ve kalan sahneden devam eder."""
+    """Uygulama kapanırken üretimde kalan işler kuyruğa döner ve kalan parçadan devam eder."""
     with Session(engine) as session:
         for v in session.exec(select(Video).where(Video.status == "uretiliyor")):
             v.status = "kuyrukta"
@@ -47,21 +65,316 @@ def recover_interrupted() -> None:
         session.commit()
 
 
-def finish(session: Session, v: Video) -> None:
-    wf = session.get(Workflow, v.workflow_id)
-    folder = Path(wf.output_dir) / slug(wf.name) / f"{datetime.now():%Y-%m-%d}_{slug(v.topic)}"
+def resolution(wf: Workflow) -> tuple[int, int]:
+    res = options.PLATFORMS.get(wf.platform or "", options.PLATFORMS["reels"])["resolution"]
+    w, h = res.split("x")
+    return int(w), int(h)
+
+
+def scene_slots(wf: Workflow, scenes: list[Scene]) -> list[media.Slot]:
+    scene_min = (wf.duration_sec or 0) / len(scenes) if scenes else 0.0
+    return media.timeline([s.audio_duration if s.line.strip() else None for s in scenes], scene_min)
+
+
+def upload_path(rel: str | None) -> Path | None:
+    path = UPLOAD_DIR / rel if rel else None
+    return path if path and path.is_file() else None
+
+
+def voice_for(session: Session, wf: Workflow, scene: Scene) -> Path | None:
+    """Konuşan karakterin sesi; anlatıcı satırında anlatıcı sesi. Yoksa Chatterbox'ın hazır sesi."""
+    if scene.speaker_character_id:
+        c = session.get(Character, scene.speaker_character_id)
+        return upload_path(c.voice_path) if c else None
+    if wf.narrator_mode == "ayri":
+        return upload_path(wf.narrator_voice_path)
+    if wf.narrator_mode == "karakter" and wf.narrator_character_id:
+        c = session.get(Character, wf.narrator_character_id)
+        return upload_path(c.voice_path) if c else None
+    return None
+
+
+def expressiveness(emotion: str, base: float) -> tuple[float, float]:
+    e = emotion.lower()
+    if any(k in e for k in STRONG):
+        return min(base + 0.15, 1.0), 0.4
+    if any(k in e for k in CALM):
+        return max(base - 0.1, 0.25), 0.5
+    return base, 0.5
+
+
+def _float(value: str, default: float) -> float:
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "senaryo.txt").write_text(v.script, encoding="utf-8")
-        v.output_path = str(folder)
-        v.status = "tamamlandi"
-    except OSError as exc:
-        v.status = "hata"
-        v.error = f"Çıktı klasörüne yazılamadı: {exc}"
-    v.progress = 1.0
+        return float(value)
+    except ValueError:
+        return default
 
 
-def tick() -> None:
+def spoken(scenes: list[Scene]) -> list[Scene]:
+    return [s for s in scenes if s.line.strip()]
+
+
+def has_audio(s: Scene) -> bool:
+    return bool(s.audio_duration) and upload_path(s.audio_path) is not None
+
+
+def update_progress(v: Video, scenes: list[Scene], stage: str) -> None:
+    lines = spoken(scenes)
+    done = {
+        "ses": sum(has_audio(s) for s in lines) / len(lines) if lines else 1.0,
+        "altyazi": sum(bool(s.words_json) for s in lines) / len(lines) if lines else 1.0,
+        "klip": sum(s.status == "tamamlandi" for s in scenes) / len(scenes) if scenes else 1.0,
+        "birlestirme": 1.0 if v.status == "tamamlandi" else 0.0,
+    }
+    v.stage = stage
+    v.progress = round(sum(STAGE_WEIGHTS[k] * done[k] for k in STAGE_WEIGHTS), 3)
+    v.updated_at = now()
+
+
+class Job:
+    """Tek bir videonun üretim bağlamı; her adım veritabanından taze okur."""
+
+    def __init__(self, video_id: int):
+        self.id = video_id
+
+    def load(self, session: Session) -> tuple[Video, Workflow, list[Scene]]:
+        v = session.get(Video, self.id)
+        wf = session.get(Workflow, v.workflow_id)
+        scenes = list(session.exec(select(Scene).where(Scene.video_id == v.id).order_by(Scene.order)))
+        return v, wf, scenes
+
+    def stopped(self) -> bool:
+        with Session(engine) as session:
+            v = session.get(Video, self.id)
+            return not v or v.status != "uretiliyor"
+
+    def save_scene(self, scene_id: int, stage: str, **fields) -> None:
+        with Session(engine) as session:
+            s = session.get(Scene, scene_id)
+            for k, val in fields.items():
+                setattr(s, k, val)
+            session.add(s)
+            session.flush()
+            v, _, scenes = self.load(session)
+            update_progress(v, scenes, stage)
+            session.add(v)
+            session.commit()
+
+    def work_dir(self, name: str) -> Path:
+        path = UPLOAD_DIR / "videos" / str(self.id) / name
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def step(self) -> None:
+        with Session(engine) as session:
+            v, wf, scenes = self.load(session)
+            lines = spoken(scenes)
+            if any(not has_audio(s) for s in lines):
+                return self.voices(session, v, wf, scenes)
+            if any(not s.words_json for s in lines):
+                return self.align(session, wf, lines)
+            pending = [s for s in scenes if s.status != "tamamlandi"]
+            if pending:
+                return self.clip(session, wf, scenes, pending[0])
+            return self.finish(session, v, wf, scenes)
+
+    def voices(self, session: Session, v: Video, wf: Workflow, scenes: list[Scene]) -> None:
+        settings = read_all(session)
+        base = _float(settings["voice_exaggeration"], 0.5)
+        folder = self.work_dir("ses")
+        items = []
+        for s in spoken(scenes):
+            if has_audio(s):
+                continue
+            exaggeration, cfg = expressiveness(s.emotion, base)
+            ref = voice_for(session, wf, s)
+            items.append({
+                "id": s.id,
+                "text": s.line.strip(),
+                "voice": str(ref) if ref else None,
+                "out": str(folder / f"replik_{s.order:02d}.wav"),
+                "exaggeration": exaggeration,
+                "cfg": cfg,
+                "seed": s.image_seed or s.id,
+            })
+        language = wf.language or "tr"
+        update_progress(v, scenes, "ses")
+        session.add(v)
+        session.commit()
+        session.close()
+        errors: list[str] = []
+
+        def on_result(msg: dict) -> None:
+            if not msg.get("ok"):
+                errors.append(f"Sahne repliği seslendirilemedi: {msg.get('error', '?')}")
+                return
+            out = Path(next(i["out"] for i in items if i["id"] == msg["id"]))
+            # Ses değişince ona bağlı zamanlama ve klip yeniden yapılır.
+            self.save_scene(
+                msg["id"], "ses",
+                audio_path=out.relative_to(UPLOAD_DIR).as_posix(),
+                audio_duration=float(msg["duration"]),
+                words_json="",
+                status="bekliyor",
+            )
+
+        try:
+            voice.synthesize(items, language, on_result, self.stopped)
+        except voice.VoiceStopped:
+            raise Stopped()
+        if errors:
+            raise voice.VoiceError(errors[0])
+
+    def align(self, session: Session, wf: Workflow, lines: list[Scene]) -> None:
+        todo = {s.id: s for s in lines if not s.words_json}
+        items = [{"id": s.id, "audio": str(UPLOAD_DIR / s.audio_path), "text": s.line.strip()} for s in todo.values()]
+        texts = {s.id: (s.line.strip(), s.audio_duration) for s in todo.values()}
+        session.close()
+
+        def store(scene_id: int, recognized: list[dict]) -> None:
+            text, duration = texts[scene_id]
+            words = subtitles.align(text, recognized, duration)
+            self.save_scene(scene_id, "altyazi", words_json=json.dumps(
+                [{"w": w.text, "s": round(w.start, 3), "e": round(w.end, 3)} for w in words], ensure_ascii=False
+            ))
+
+        try:
+            voice.transcribe(items, wf.language or "tr", lambda m: store(m["id"], m.get("words") or []), self.stopped)
+        except voice.VoiceStopped:
+            raise Stopped()
+        except voice.VoiceError as exc:
+            # Altyazı videoyu durdurmasın: zaman tahmini kelime uzunluklarından yapılır.
+            log.warning("Altyazı zamanlaması yapılamadı, tahmini zaman kullanılacak: %s", exc)
+        for scene_id in todo:
+            with Session(engine) as s2:
+                if not s2.get(Scene, scene_id).words_json:
+                    store(scene_id, [])
+
+    def clip(self, session: Session, wf: Workflow, scenes: list[Scene], scene: Scene) -> None:
+        slots = scene_slots(wf, scenes)
+        slot = slots[scenes.index(scene)]
+        image = upload_path(scene.image_path)
+        if not image:
+            raise media.MediaError(f"Sahne {scene.order} görseli bulunamadı")
+        width, height = resolution(wf)
+        out = self.work_dir("klipler") / f"sahne_{scene.order:02d}.mp4"
+        motion = media.pick_motion(scene.camera, scene.order)
+        scene_id = scene.id
+        session.close()
+        media.render_still(image, out, slot.clip, motion, width, height)
+        self.save_scene(
+            scene_id, "klip",
+            clip_path=out.relative_to(UPLOAD_DIR).as_posix(), clip_duration=slot.clip, status="tamamlandi",
+        )
+
+    def finish(self, session: Session, v: Video, wf: Workflow, scenes: list[Scene]) -> None:
+        settings = read_all(session)
+        update_progress(v, scenes, "birlestirme")
+        session.add(v)
+        session.commit()
+        for obj in (v, wf, *scenes):
+            session.refresh(obj)
+        session.expunge_all()
+        session.close()
+        width, height = resolution(wf)
+        work = self.work_dir("final")
+        slots = scene_slots(wf, scenes)
+        total = round(slots[-1].start + slots[-1].length, 3)
+
+        voice_parts, srt_cues, burn_cues = [], [], []
+        vertical = height > width
+        for s, slot in zip(scenes, slots):
+            if not s.line.strip():
+                continue
+            voice_parts.append((UPLOAD_DIR / s.audio_path, slot.start + media.LEAD))
+            offset = slot.start + media.LEAD
+            words = [subtitles.Word(w["w"], w["s"] + offset, w["e"] + offset) for w in json.loads(s.words_json)]
+            scene_end = slot.start + slot.length
+            srt_cues += subtitles.cues(words, 7, 32 if vertical else 42, scene_end)
+            burn_cues += subtitles.cues(words, 3, 16 if vertical else 24, scene_end)
+        media.build_voice_track(voice_parts, total, work / "ses_izi.wav", work)
+
+        srt_text = subtitles.srt(srt_cues)
+        ass = None
+        if wf.subtitle_style == "kelime":
+            ass = work / "altyazi.ass"
+            ass.write_text(subtitles.ass_word_by_word(burn_cues, width, height, wf.language or "tr"), encoding="utf-8")
+        elif wf.subtitle_style == "klasik":
+            ass = work / "altyazi.ass"
+            ass.write_text(subtitles.ass_classic(srt_cues, width, height), encoding="utf-8")
+
+        music_path = upload_path(v.music_path)
+        if not music_path:
+            raise media.MediaError("Onaylı müzik dosyası bulunamadı; müzik adımında yeniden ata")
+        final = work / "final.mp4"
+        media.compose(
+            media.Final(
+                clips=[UPLOAD_DIR / s.clip_path for s in scenes],
+                starts=[slot.start for slot in slots],
+                total=total,
+                voice=work / "ses_izi.wav",
+                music=music_path,
+                music_volume=_float(settings["music_volume"], 0.25),
+                ass=ass,
+                out=final,
+            ),
+            work,
+        )
+        media.cover(upload_path(scenes[0].image_path) or UPLOAD_DIR / scenes[0].image_path, work / "kapak.jpg", width, height)
+        folder = self.deliver(v, wf, scenes, work, srt_text)
+
+        with Session(engine) as session:
+            v, _, scenes = self.load(session)
+            if v.status != "uretiliyor":
+                return
+            v.output_path = str(folder)
+            v.duration_sec = total
+            v.status = "tamamlandi"
+            v.error = ""
+            update_progress(v, scenes, "birlestirme")
+            session.add(v)
+            session.commit()
+
+    def deliver(self, v: Video, wf: Workflow, scenes: list[Scene], work: Path, srt_text: str) -> Path:
+        """Çıktı klasörü: final.mp4, kapak, senaryo, başlık/açıklama, altyazı, sahneler ve sesler."""
+        base = Path(wf.output_dir) / slug(wf.name) / f"{datetime.now():%Y-%m-%d}_{slug(v.topic)}"
+        folder, n = base, 2
+        while folder.exists() and Path(v.output_path or "") != folder:
+            folder, n = base.with_name(f"{base.name}-{n}"), n + 1
+        try:
+            (folder / "sahneler").mkdir(parents=True, exist_ok=True)
+            (folder / "ses").mkdir(exist_ok=True)
+            shutil.copyfile(work / "final.mp4", folder / "final.mp4")
+            shutil.copyfile(work / "kapak.jpg", folder / "kapak.jpg")
+            (folder / "senaryo.txt").write_text(v.script, encoding="utf-8")
+            (folder / "baslik_aciklama.txt").write_text(v.publish_text or f"{v.title or v.topic}\n", encoding="utf-8")
+            (folder / "altyazi.srt").write_text(srt_text, encoding="utf-8")
+            for s in scenes:
+                image = upload_path(s.image_path)
+                if image:
+                    shutil.copyfile(image, folder / "sahneler" / f"sahne_{s.order:02d}{image.suffix}")
+                clip = upload_path(s.clip_path)
+                if clip:
+                    shutil.copyfile(clip, folder / "sahneler" / f"sahne_{s.order:02d}.mp4")
+                audio = upload_path(s.audio_path)
+                if audio:
+                    shutil.copyfile(audio, folder / "ses" / f"replik_{s.order:02d}.wav")
+        except OSError as exc:
+            raise OSError(f"Çıktı klasörüne yazılamadı ({folder}): {exc}") from exc
+        return folder
+
+
+def fail(video_id: int, message: str) -> None:
+    with Session(engine) as session:
+        v = session.get(Video, video_id)
+        if v and v.status == "uretiliyor":
+            v.status, v.error = "hata", message[:1000]
+            v.updated_at = now()
+            session.add(v)
+            session.commit()
+
+
+def tick() -> bool:
     with Session(engine) as session:
         worker = ensure_laptop_worker(session)
         v = session.exec(select(Video).where(Video.status == "uretiliyor")).first()
@@ -70,33 +383,33 @@ def tick() -> None:
                 select(Video).where(Video.status == "kuyrukta").order_by(Video.updated_at)
             ).first()
             if v:
-                v.status = "uretiliyor"
+                v.status, v.error = "uretiliyor", ""
+                session.add(v)
         worker.last_seen = now()
         worker.status = "aktif" if v else "bosta"
         session.add(worker)
-        if not v:
-            session.commit()
-            return
-
-        scenes = session.exec(select(Scene).where(Scene.video_id == v.id).order_by(Scene.order)).all()
-        pending = [s for s in scenes if s.status != "tamamlandi"]
-        if pending:
-            pending[0].status = "tamamlandi"
-            session.add(pending[0])
-        done = len(scenes) - len(pending) + (1 if pending else 0)
-        v.progress = done / len(scenes) if scenes else 1.0
-        if len(pending) <= 1:
-            finish(session, v)
-        v.updated_at = now()
-        session.add(v)
         session.commit()
+        video_id = v.id if v else None
+    if video_id is None:
+        return False
+    try:
+        Job(video_id).step()
+    except Stopped:
+        pass
+    except (voice.VoiceError, media.MediaError, OSError) as exc:
+        fail(video_id, str(exc))
+    except Exception as exc:  # işçi asla ölmemeli
+        log.exception("Üretim adımı başarısız")
+        fail(video_id, f"Beklenmeyen hata: {exc}")
+    return True
 
 
 async def run_forever() -> None:
     recover_interrupted()
     while True:
+        worked = False
         try:
-            await asyncio.to_thread(tick)
-        except Exception:  # işçi asla ölmemeli
-            log.exception("Mock işçi adımı başarısız")
-        await asyncio.sleep(TICK_SECONDS)
+            worked = await asyncio.to_thread(tick)
+        except Exception:
+            log.exception("İşçi adımı başarısız")
+        await asyncio.sleep(0 if worked else TICK_SECONDS)

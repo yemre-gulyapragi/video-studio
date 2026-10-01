@@ -12,7 +12,7 @@ import random
 
 from sqlmodel import Session, select
 
-from app import comfy, comfy_process, gemini, options
+from app import comfy, comfy_process, gemini, gpu, options
 from app.db import UPLOAD_DIR, engine
 from app.files import delete_file, save_bytes
 from app.models import Character, CharacterCandidate, CharacterImage, Scene, Video, Workflow, now
@@ -232,12 +232,22 @@ def _use_ipadapter(base: str) -> bool:
 
 def render(job: comfy.ImageJob) -> bytes:
     base = job_base()
-    comfy_process.ensure_running(base)
-    return comfy.generate(base, job, use_ipadapter=_use_ipadapter(base))
+    with gpu.use("comfy"):
+        comfy_process.ensure_running(base)
+        return comfy.generate(base, job, use_ipadapter=_use_ipadapter(base))
 
 
 def job_base() -> str:
     return _settings()[0]
+
+
+def _release_comfy() -> None:
+    # Boştaki ComfyUI ~4 GB RAM tutuyor; 16 GB laptopta ses motoru o zaman yüklenemiyor (Windows 1455).
+    comfy.free_memory(job_base())
+    comfy_process.stop()
+
+
+gpu.on_release("comfy", _release_comfy)
 
 
 def generate_candidate(candidate_id: int) -> None:

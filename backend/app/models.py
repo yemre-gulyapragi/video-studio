@@ -78,9 +78,15 @@ class Video(SQLModel, table=True):
     story_model: str = ""  # hikayeyi yazan Gemini modeli
     script: str = ""  # sahnelerden üretilen okunur metin (senaryo.txt)
     status: str = "hikaye_yaziliyor"
-    music_brief: str = ""
+    music_brief: str = ""  # boşsa tarif henüz yazılmadı
+    music_tags: str = ""  # JSON: mood, tempo, genre, changes
+    music_suggested_id: Optional[int] = Field(default=None, foreign_key="musictrack.id")
+    music_track_id: Optional[int] = Field(default=None, foreign_key="musictrack.id")  # kütüphaneden onaylanan
     music_path: Optional[str] = None
     music_approved: bool = False
+    publish_text: str = ""  # baslik_aciklama.txt
+    stage: str = ""  # üretim aşaması: ses | altyazi | klip | birlestirme
+    duration_sec: float = 0.0  # final videonun süresi
     worker: str = "laptop"
     progress: float = 0.0
     est_minutes: int = 0
@@ -111,8 +117,11 @@ class Scene(SQLModel, table=True):
     ref_character_id: Optional[int] = Field(default=None, foreign_key="character.id")
     image_path: Optional[str] = None
     audio_path: Optional[str] = None
+    audio_duration: float = 0.0
+    words_json: str = ""  # replik kelimelerinin ses içindeki zamanları (altyazı)
     clip_path: Optional[str] = None
-    status: str = "bekliyor"  # bekliyor | tamamlandi
+    clip_duration: float = 0.0
+    status: str = "bekliyor"  # bekliyor | tamamlandi (klibi hazır)
 
 
 class MusicTrack(SQLModel, table=True):
@@ -122,6 +131,8 @@ class MusicTrack(SQLModel, table=True):
     mood: str = ""
     tempo: str = ""
     genre: str = ""
+    duration_sec: float = 0.0
+    created_at: datetime = Field(default_factory=now)
 
 
 class Worker(SQLModel, table=True):

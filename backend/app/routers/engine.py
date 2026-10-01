@@ -3,7 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session
 
-from app import comfy, comfy_process
+from app import comfy, comfy_process, media, voice
 from app.db import get_session
 from app.routers.settings import read_all
 
@@ -42,3 +42,12 @@ async def engine_start(session: Session = Depends(get_session)):
 def engine_stop(session: Session = Depends(get_session)):
     comfy_process.stop()
     return engine_status(session)
+
+
+@router.get("/voice")
+def voice_status():
+    return {
+        "installed": voice.installed(),
+        "models": voice.model_status(),
+        "ffmpeg": media.tool() is not None and media.tool("ffprobe") is not None,
+    }

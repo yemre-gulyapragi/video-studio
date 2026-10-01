@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import comfy_process, imaging, story, worker
 from app.db import ROOT_DIR, UPLOAD_DIR, init_db
-from app.routers import characters, dashboard, engine, settings, videos, workflows
+from app.routers import characters, dashboard, engine, music, settings, videos, workflows
 
 FRONTEND_DIR = Path(os.environ.get("VS_FRONTEND_DIR", ROOT_DIR / "frontend" / "out"))
 
@@ -38,7 +38,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (dashboard, workflows, characters, videos, settings, engine):
+for r in (dashboard, workflows, characters, videos, settings, engine, music):
     app.include_router(r.router)
 
 app.mount("/files", StaticFiles(directory=UPLOAD_DIR), name="files")

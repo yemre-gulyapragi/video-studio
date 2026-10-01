@@ -14,7 +14,7 @@ import re
 
 from sqlmodel import Session, select
 
-from app import gemini, options
+from app import gemini, music, options
 from app.db import engine
 from app.files import delete_file
 from app.models import Character, Scene, Video, Workflow, now
@@ -40,7 +40,7 @@ SYSTEM_PROMPT = """Sen kısa sosyal medya videoları ve çocuk animasyonları ya
 Kurallar:
 - title: videonun başlığı, {lang} dilinde.
 - summary: hikayenin 1-2 cümlelik özeti. Video dili ne olursa olsun özet her zaman Türkçe yazılır.
-- line: o sahnede söylenen tek replik ya da anlatım, yalnızca {lang} dilinde. {seconds} saniyede rahat okunacak uzunlukta: en fazla {words} kelime. Konuşma yoksa speaker "{no_speaker}" ve line boş olur.
+- line: o sahnede söylenen tek replik ya da anlatım, yalnızca {lang} dilinde. {seconds} saniyeyi dolduracak uzunlukta: {min_words}-{words} kelime (daha kısası videoyu seçilen süreden kısa bırakır). Konuşma yoksa speaker "{no_speaker}" ve line boş olur.
 - speaker: yalnızca verilen listeden biri.
 - description: kameranın gördüğü tek, somut an; Türkçe. Karakterleri yalnızca adıyla an; saç, kıyafet, renk gibi görünüş ayrıntılarını yazma (sabit tarifleri görsele ayrıca eklenir). Ne yaptıklarını, nerede durduklarını ve yüz ifadelerini yaz.
 - setting: ortamın kısa tarifi, Türkçe (ör. "orman açıklığı, gün batımı"). Aynı yerde geçen sahnelerde aynı ifadeyi aynen tekrar et; görsel tutarlılık buna bağlı.
@@ -135,6 +135,7 @@ def build_request(session: Session, wf: Workflow, video: Video) -> tuple[str, st
         seconds=options.SECONDS_PER_SCENE,
         lang=lang,
         words=words,
+        min_words=max(3, round(words * 0.6)),
         no_speaker=options.NO_SPEAKER_LABEL,
         kind_rule=KIND_RULE_MIXED if wf.scene_mode == "karma" else KIND_RULE_FULL,
     )
@@ -324,13 +325,14 @@ def write_story(video_id: int) -> None:
 
 
 def tick() -> bool:
+    """Gemini sırası: önce hikayeler, sonra müzik tarifleri."""
     with Session(engine) as session:
         video = session.exec(
             select(Video).where(Video.status == "hikaye_yaziliyor").order_by(Video.updated_at)
         ).first()
         video_id = video.id if video else None
     if video_id is None:
-        return False
+        return music.tick()
     try:
         write_story(video_id)
     except Exception as exc:

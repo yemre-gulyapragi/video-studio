@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from app import imaging
+from app import imaging, voice
 from app.db import UPLOAD_DIR, get_session
 from app.files import AUDIO_TYPES, IMAGE_TYPES, delete_file, save_upload
 from app.models import Character, CharacterCandidate, CharacterImage, Workflow, WorkflowCharacter
@@ -168,6 +168,41 @@ def delete_candidates(character_id: int, session: Session = Depends(get_session)
     clear_candidates(session, c.id, keep_running=True)
     session.commit()
     return serialize(session, c)
+
+
+PREVIEW_TEXT = {
+    "tr": "Merhaba! Ben {name}. Bugün sana çok güzel bir hikaye anlatacağım.",
+    "en": "Hi there! I'm {name}. Today I'm going to tell you a wonderful story.",
+}
+
+
+class PreviewIn(BaseModel):
+    language: str = "tr"
+    text: str = ""
+
+
+@router.post("/{character_id}/voice-preview")
+def voice_preview(character_id: int, data: PreviewIn, session: Session = Depends(get_session)):
+    """Klonlanan sesle örnek cümle okutur. Model her seferinde yüklendiği için ~30 sn sürer."""
+    c = get_or_404(session, character_id)
+    if not c.voice_path or not (UPLOAD_DIR / c.voice_path).is_file():
+        raise HTTPException(400, "Önce ses örneği yükle")
+    language = data.language if data.language in PREVIEW_TEXT else "tr"
+    text = data.text.strip()[:300] or PREVIEW_TEXT[language].format(name=c.name or "bir karakter")
+    out_dir = UPLOAD_DIR / "characters" / str(c.id)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"onizleme_{language}.wav"
+    item = {"id": c.id, "text": text, "voice": str(UPLOAD_DIR / c.voice_path), "out": str(out),
+            "exaggeration": 0.5, "cfg": 0.5, "seed": 1}
+    results: list[dict] = []
+    session.close()
+    try:
+        voice.synthesize([item], language, results.append)
+    except voice.VoiceError as exc:
+        raise HTTPException(503, str(exc))
+    if not results or not results[0].get("ok"):
+        raise HTTPException(500, f"Ses üretilemedi: {results[0].get('error') if results else '?'}")
+    return {"path": out.relative_to(UPLOAD_DIR).as_posix(), "duration": results[0]["duration"]}
 
 
 @router.post("/{character_id}/voice")

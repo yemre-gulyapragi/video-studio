@@ -1,5 +1,7 @@
 """Zorunlu alan kontrolü. Eksik varsa üretim başlatılamaz."""
 
+import math
+
 from sqlmodel import Session, select
 
 from app import options
@@ -87,9 +89,17 @@ def video_missing(session: Session, video: Video) -> list[dict]:
     return missing
 
 
+# 1 Ekim 2026'da RTX 4050 laptopta ölçüldü (5 sahne: ses 66, altyazı 6, klip 8, birleştirme 14 sn).
+SECONDS_PER_LINE = 10  # Chatterbox, 14 kelimelik replik
+SECONDS_PER_CLIP = 4  # FFmpeg kamera hareketi, 1080p, ~7 sn'lik sahne
+FIXED_SECONDS = 45  # Chatterbox ve Whisper yüklemeleri
+MERGE_SECONDS_PER_VIDEO_SECOND = 1.0  # altyazı yakma ve kodlama
+
+
 def estimate_minutes(wf: Workflow) -> int:
-    """Laptop için kaba tahmin. Gerçek ölçüm Faz 5'te bunun yerini alır."""
+    """Laptop tahmini. Gerçek video klipler (Faz 5) eklenince sahne başına süreleri buraya girer."""
     if not wf.duration_sec:
         return 0
-    real_clip_share = 0.5 if wf.scene_mode == "karma" else 1.0
-    return int(wf.duration_sec * real_clip_share * 6 + 20)
+    scenes = math.ceil(wf.duration_sec / options.SECONDS_PER_SCENE)
+    merge = wf.duration_sec * MERGE_SECONDS_PER_VIDEO_SECOND
+    return math.ceil((FIXED_SECONDS + merge + scenes * (SECONDS_PER_LINE + SECONDS_PER_CLIP)) / 60)

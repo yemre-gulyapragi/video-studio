@@ -1,4 +1,6 @@
+import json
 import os
+import wave
 from pathlib import Path
 
 import httpx
@@ -6,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
-from app import comfy, gemini, imaging, story, worker
+from app import comfy, gemini, imaging, media, story, subtitles, voice, worker
 from app.db import UPLOAD_DIR, engine, init_db
 from app.main import app
 
@@ -15,6 +17,15 @@ client = TestClient(app)
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
 WAV = b"RIFF" + b"0" * 32
+
+
+def write_wav(path: Path, seconds: float, rate: int = media.VOICE_RATE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x10\x00" * int(seconds * rate))
 
 
 @pytest.fixture
@@ -26,6 +37,13 @@ def fake_gemini(monkeypatch):
         calls.append({"system": system, "prompt": prompt, "schema": schema})
         if "tag" in schema["properties"]:
             return {"tag": "small girl, short hair"}, "fake-model"
+        if "mood" in schema["properties"]:
+            return {
+                "mood": "neseli", "tempo": "orta", "genre": "ukulele", "brief": "Neşeli ukulele.",
+                "changes": [{"at_sec": 7, "note": "biraz hızlanır"}],
+                "track": schema["properties"]["track"]["enum"][-1], "reason": "tempo uyuyor",
+                "publish": {"title": "Paylaşan ayı", "description": "Kısa masal.", "hashtags": ["masal", "#çocuk"]},
+            }, "fake-model"
         scene = schema["properties"]["scenes"]
         if "speaker" not in scene["items"]["properties"]:
             names = schema["properties"]["characters"]["items"]["properties"]["name"]["enum"]
@@ -72,6 +90,59 @@ def fake_comfy(monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+def fake_voice(monkeypatch):
+    """Ses motorunu taklit eder: her replik için gerçek WAV yazar, kelimeleri eşit aralıkla duyar.
+
+    state["fail_ids"]: bu sahnelerde hata; state["stop_after"]: o kadar öğeden sonra durdurulmuş sayılır.
+    """
+    state = {"batches": [], "fail_ids": set(), "stop_after": None, "align_error": None}
+
+    def run_batch(command, payload, on_result, should_stop=lambda: False):
+        state["batches"].append((command, payload))
+        if command == "align" and state["align_error"]:
+            raise voice.VoiceError(state["align_error"])
+        for n, item in enumerate(payload["items"]):
+            if state["stop_after"] is not None and n >= state["stop_after"]:
+                state["stop_after"] = None
+                raise voice.VoiceStopped("durduruldu")
+            if should_stop():
+                raise voice.VoiceStopped("durduruldu")
+            if item["id"] in state["fail_ids"]:
+                on_result({"id": item["id"], "ok": False, "error": "CUDA bellek yetmedi"})
+            elif command == "tts":
+                seconds = 0.4 * len(item["text"].split()) + 0.3
+                write_wav(Path(item["out"]), seconds)
+                on_result({"id": item["id"], "ok": True, "duration": seconds})
+            else:
+                tokens = item["text"].split()
+                on_result({"id": item["id"], "ok": True,
+                           "words": [{"w": t, "s": 0.4 * k, "e": 0.4 * k + 0.3} for k, t in enumerate(tokens)]})
+
+    monkeypatch.setattr(voice, "run_batch", run_batch)
+    return state
+
+
+@pytest.fixture(autouse=True)
+def fake_media(monkeypatch):
+    """FFmpeg'i taklit eder; gerçek FFmpeg testi ayrıca var. compose çağrılarını saklar."""
+    state = {"clips": [], "finals": []}
+
+    def render_still(image, out, seconds, motion, width, height):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"clip")
+        state["clips"].append((out.name, seconds, motion, width, height))
+
+    def compose(job, work):
+        state["finals"].append(job)
+        job.out.write_bytes(b"final")
+
+    monkeypatch.setattr(media, "render_still", render_still)
+    monkeypatch.setattr(media, "compose", compose)
+    monkeypatch.setattr(media, "cover", lambda image, out, w, h: out.write_bytes(b"jpg"))
+    return state
+
+
 def write_stories() -> None:
     while story.tick():
         pass
@@ -82,6 +153,15 @@ def make_images() -> None:
         if not imaging.tick():
             return
     raise AssertionError("görsel kuyruğu bitmedi")
+
+
+def produce(video_id: int) -> dict:
+    for _ in range(60):
+        worker.tick()
+        v = client.get(f"/api/videos/{video_id}").json()
+        if v["status"] not in ("kuyrukta", "uretiliyor"):
+            return v
+    raise AssertionError("üretim bitmedi")
 
 
 def make_character(name: str = "Ada") -> dict:
@@ -142,7 +222,7 @@ def test_character_without_voice_does_not_count():
     assert c["missing"] == ["ses"]
 
 
-def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy):
+def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_media):
     character = make_character()
     assert character["missing"] == []
     wf = complete_workflow(character["id"], str(tmp_path))
@@ -221,23 +301,66 @@ def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy):
     v = client.put(f"/api/videos/{video['id']}/scenes/{second['id']}", json={"kind": "video"}).json()
     assert v["scenes"][1]["kind"] == "video"
 
+    calm = client.post("/api/music", files={"file": ("calm.mp3", b"ID3" + b"0" * 16, "audio/mpeg")},
+                       data={"title": "Sakin piyano", "mood": "sakin", "tempo": "yavas", "genre": "piyano"}).json()
+    happy = client.post("/api/music", files={"file": ("happy.mp3", b"ID3" + b"1" * 16, "audio/mpeg")},
+                        data={"title": "Neşeli ukulele", "mood": "neseli", "tempo": "orta", "genre": "ukulele"}).json()
     v = client.post(f"/api/videos/{video['id']}/approve-storyboard").json()
-    assert v["status"] == "muzik_bekliyor"
+    assert v["status"] == "muzik_bekliyor" and v["music_brief"] == ""
+    write_stories()  # Gemini sırası müzik tarifini de yazar
+    v = client.get(f"/api/videos/{video['id']}").json()
+    assert "Neşeli ukulele." in v["music_brief"] and "7. sn" in v["music_brief"]
+    assert v["music_suggested"]["id"] == happy["id"]
+    music_prompt = json.loads(fake_gemini[-1]["prompt"])
+    assert {t["title"] for t in music_prompt["library"]} == {"Sakin piyano", "Neşeli ukulele"}
+    assert "#masal #çocuk" in v["publish_text"]
+    assert "music_approved" in {m["field"] for m in v["missing"]}
+    assert client.post(f"/api/videos/{video['id']}/start").status_code == 422
+
+    v = client.post(f"/api/videos/{video['id']}/music/approve", json={"track_id": calm["id"]}).json()
+    assert v["status"] == "hazir" and v["missing"] == [] and v["music_track"]["title"] == "Sakin piyano"
     v = client.post(
-        f"/api/videos/{video['id']}/music", files={"file": ("m.mp3", b"ID3" + b"0" * 16, "audio/mpeg")}
+        f"/api/videos/{video['id']}/music", files={"file": ("own.mp3", b"ID3" + b"2" * 16, "audio/mpeg")}
     ).json()
-    assert v["status"] == "hazir" and v["missing"] == []
+    own = v["music_path"]
+    assert v["music_track"] is None and own.startswith(f"videos/{video['id']}/")
+    v = client.post(f"/api/videos/{video['id']}/music/approve", json={"track_id": happy["id"]}).json()
+    assert not (UPLOAD_DIR / own).exists() and (UPLOAD_DIR / calm["path"]).exists()
 
     v = client.post(f"/api/videos/{video['id']}/start").json()
     assert v["status"] == "kuyrukta"
-
-    for _ in range(10):
-        worker.tick()
+    produce(video["id"])
     v = client.get(f"/api/videos/{video['id']}").json()
     assert v["status"] == "tamamlandi", v
-    assert all(s["status"] == "tamamlandi" for s in v["scenes"])
-    text_out = (Path(v["output_path"]) / "senaryo.txt").read_text(encoding="utf-8")
+    assert v["progress"] == 1.0 and all(s["status"] == "tamamlandi" for s in v["scenes"])
+
+    tts = next(p for c, p in fake_voice["batches"] if c == "tts")
+    assert tts["language"] == "en" and [i["text"] for i in tts["items"]] == ["Hello!", "Bye!"]
+    # Sahne 2 workflow dışı konuşmacıdan anlatıcıya düştü; anlatıcı karakter modunda o da Ada'nın sesi.
+    voice_file = character["voice_path"].split("/")[-1]
+    assert all(i["voice"].endswith(voice_file) for i in tts["items"])
+    final = fake_media["finals"][-1]
+    assert final.music == UPLOAD_DIR / happy["path"] and final.ass is not None
+    # 15 sn'lik workflow, iki kısa replik: her sahne 7.5 sn'ye uzar, video seçilen süreyi tutar.
+    assert len(final.clips) == 2 and final.starts == [0, 7.5]
+    assert final.total == 15
+    assert fake_media["clips"][0][1:] == (7.5 + media.XFADE, "zoom_in", 1080, 1920)
+
+    out = Path(v["output_path"])
+    assert out.parent.name == "cocuk-masallari" and out.name.endswith("_paylasmayi-ogrenen-ayi")
+    for name in ("final.mp4", "kapak.jpg", "senaryo.txt", "baslik_aciklama.txt", "altyazi.srt",
+                 "sahneler/sahne_01.png", "sahneler/sahne_01.mp4", "ses/replik_01.wav"):
+        assert (out / name).is_file(), name
+    text_out = (out / "senaryo.txt").read_text(encoding="utf-8")
     assert "Ayı paylaşıyor" in text_out and 'Ada: "Hello!"' in text_out
+    assert "Hello!" in (out / "altyazi.srt").read_text(encoding="utf-8")
+    assert "Paylaşan ayı" in (out / "baslik_aciklama.txt").read_text(encoding="utf-8")
+    assert client.get(f"/api/videos/{video['id']}/output/final.mp4").content == b"final"
+    assert client.get(f"/api/videos/{video['id']}/output/..%2Fsecret").status_code == 404
+
+    client.delete(f"/api/videos/{video['id']}")
+    assert not (UPLOAD_DIR / "videos" / str(video["id"])).exists()
+    assert (UPLOAD_DIR / happy["path"]).exists()
 
 
 def test_rewrite_with_note_sends_previous_version(tmp_path: Path, fake_gemini):
@@ -326,23 +449,165 @@ def test_bulk_topics_each_get_their_own_story(tmp_path: Path, fake_gemini):
     assert statuses == {"hikaye_onayi"}
 
 
-def test_paused_job_resumes_from_remaining_scene(tmp_path: Path, fake_gemini):
+def test_paused_job_resumes_from_remaining_line_and_clip(tmp_path: Path, fake_gemini, fake_voice, fake_media):
     character = make_character("Bora")
-    wf = complete_workflow(character["id"], str(tmp_path))
+    wf = complete_workflow(character["id"], str(tmp_path), narrator_mode="ayri", narrator_character_id=None)
+    client.post(f"/api/workflows/{wf['id']}/narrator-voice", files={"file": ("anlatici.wav", WAV, "audio/wav")})
     vid = ready_video(wf["id"], "Uzay")
     client.post(f"/api/videos/{vid}/start")
+    lines = [s for s in client.get(f"/api/videos/{vid}").json()["scenes"] if s["line"]]
+    assert len(lines) >= 2
 
+    # Seslendirme ilk replikten sonra durdurulur (duraklat): biten replik kalır.
+    fake_voice["stop_after"] = 1
     worker.tick()
     client.post(f"/api/videos/{vid}/pause")
-    worker.tick()
     v = client.get(f"/api/videos/{vid}").json()
-    done_before = sum(s["status"] == "tamamlandi" for s in v["scenes"])
-    assert v["status"] == "duraklatildi" and done_before == 1
+    assert v["status"] == "duraklatildi" and v["stage"] == "ses"
+    assert sum(bool(s["audio_path"]) for s in v["scenes"]) == 1
+    worker.tick()  # duraklatılmış iş ilerlemez
+    assert sum(bool(s["audio_path"]) for s in client.get(f"/api/videos/{vid}").json()["scenes"]) == 1
 
     client.post(f"/api/videos/{vid}/resume")
-    for _ in range(10):
-        worker.tick()
-    assert client.get(f"/api/videos/{vid}").json()["status"] == "tamamlandi"
+    worker.tick()
+    second = fake_voice["batches"][-1][1]["items"]
+    assert [i["id"] for i in second] == [s["id"] for s in lines[1:]]
+    worker.tick()  # altyazı
+    worker.tick()  # ilk klip
+    client.post(f"/api/videos/{vid}/pause")
+    worker.tick()
+    assert len(fake_media["clips"]) == 1
+
+    client.post(f"/api/videos/{vid}/resume")
+    v = produce(vid)
+    assert v["status"] == "tamamlandi"
+    assert len(fake_media["clips"]) == len(v["scenes"])
+    # Ayrı anlatıcı modunda karakter satırı karakter sesiyle, anlatıcı satırı anlatıcı sesiyle okunur.
+    voices = {i["id"]: i["voice"] for c, p in fake_voice["batches"] if c == "tts" for i in p["items"]}
+    by_speaker = {s["speaker_character_id"]: voices[s["id"]] for s in lines}
+    assert by_speaker[character["id"]].endswith("_ada.wav")
+    assert by_speaker[None].endswith("_anlatici.wav")
+
+
+def test_voice_error_marks_video_and_resume_retries(tmp_path: Path, fake_gemini, fake_voice):
+    character = make_character("Ceren")
+    wf = complete_workflow(character["id"], str(tmp_path))
+    vid = ready_video(wf["id"], "Bulutlar")
+    client.post(f"/api/videos/{vid}/start")
+    first_line = next(s for s in client.get(f"/api/videos/{vid}").json()["scenes"] if s["line"])
+    fake_voice["fail_ids"] = {first_line["id"]}
+    v = produce(vid)
+    assert v["status"] == "hata" and "CUDA bellek" in v["error"]
+
+    fake_voice["fail_ids"] = set()
+    assert client.post(f"/api/videos/{vid}/resume").json()["status"] == "kuyrukta"
+    assert produce(vid)["status"] == "tamamlandi"
+
+
+def test_subtitles_keep_script_words_when_whisper_mishears():
+    heard = [{"w": "Merhaba", "s": 0.1, "e": 0.5}, {"w": "benim", "s": 0.6, "e": 0.9},
+             {"w": "adım", "s": 1.0, "e": 1.3}, {"w": "Pıtır", "s": 1.4, "e": 1.7}, {"w": "cık", "s": 1.7, "e": 2.0}]
+    words = subtitles.align("Merhaba, benim adım Pıtırcık!", heard, 2.3)
+    assert [w.text for w in words] == ["Merhaba,", "benim", "adım", "Pıtırcık!"]
+    assert words[0].start == pytest.approx(0.1) and words[2].end == pytest.approx(1.3)
+    assert words[3].start == pytest.approx(1.4) and words[3].end == pytest.approx(2.0)
+    assert all(a.end <= b.start for a, b in zip(words, words[1:]))
+
+    missing = subtitles.align("bir iki üç dört", [{"w": "bir", "s": 0.0, "e": 0.3}, {"w": "dört", "s": 1.5, "e": 1.8}], 2.0)
+    assert [w.text for w in missing] == ["bir", "iki", "üç", "dört"]
+    assert 0.3 <= missing[1].start < missing[2].start < 1.5
+
+    guessed = subtitles.align("hiç duyulmadı", [], 1.0)
+    assert len(guessed) == 2 and guessed[-1].end <= 1.0
+
+    cues = subtitles.cues(words, 3, 16, 3.0)
+    assert [c.text for c in cues] == ["Merhaba,", "benim adım", "Pıtırcık!"]
+    ass = subtitles.ass_word_by_word(cues, 1080, 1920, "tr")
+    assert "PITIRCIK!" in ass and "BENİM" in ass and "ADIM" in ass and subtitles.HIGHLIGHT in ass
+    assert ass.count("Dialogue:") == 4
+    srt = subtitles.srt(cues)
+    assert srt.startswith("1\n00:00:00,100 --> ") and "3\n" in srt and "benim adım\n" in srt
+
+
+def test_timeline_and_camera_motion():
+    slots = media.timeline([2.0, None, 0.5])
+    assert [s.start for s in slots] == [0, 2.75, 2.75 + media.SILENT_SCENE]
+    assert slots[0].clip == pytest.approx(2.75 + media.XFADE) and slots[-1].clip == media.MIN_SCENE
+    slots = media.timeline([2.0, None, 5.5], scene_min=4.0)
+    assert [s.length for s in slots] == [4.0, 4.0, 6.25]
+    assert media.pick_motion("geniş plan, yavaş yaklaşma", 2) == "zoom_in"
+    assert media.pick_motion("Sola pan", 1) == "pan_left"
+    assert media.pick_motion("uzaklaşan kamera", 1) == "zoom_out"
+    assert media.pick_motion("", 1) == "zoom_in" and media.pick_motion("", 2) == "zoom_out"
+
+
+def test_music_suggestion_when_gemini_fails_and_track_delete(tmp_path: Path, monkeypatch, fake_gemini):
+    working = gemini.generate_json
+
+    def no_music(api_key, models, system, prompt, schema, timeout=180):
+        if "mood" in schema["properties"]:
+            raise gemini.GeminiError("429 kota")
+        return working(api_key, models, system, prompt, schema, timeout)
+
+    monkeypatch.setattr(gemini, "generate_json", no_music)
+    character = make_character("Lale")
+    wf = complete_workflow(character["id"], str(tmp_path))
+    assert client.post("/api/music", files={"file": ("x.txt", b"x", "text/plain")}).status_code == 400
+    assert client.post("/api/music", files={"file": ("x.mp3", b"ID3", "audio/mpeg")}, data={"mood": "yok"}).status_code == 400
+    track = client.post("/api/music", files={"file": ("joy.mp3", b"ID3" + b"9" * 16, "audio/mpeg")},
+                        data={"mood": "neseli", "tempo": "orta"}).json()
+    assert track["title"] == "joy" and track["used_by"] == 0
+    edited = client.put(f"/api/music/{track['id']}", json={"title": "Neşe", "mood": "neseli", "tempo": "hizli", "genre": "pop"}).json()
+    assert edited["tempo"] == "hizli"
+
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Kayık", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    client.post(f"/api/videos/{vid}/approve-story")
+    make_images()
+    client.post(f"/api/videos/{vid}/approve-storyboard")
+    write_stories()
+    v = client.get(f"/api/videos/{vid}").json()
+    assert "Gemini'ye ulaşılamadı" in v["music_brief"] and v["music_suggested"]["id"] is not None
+
+    client.post(f"/api/videos/{vid}/music/approve", json={"track_id": track["id"]})
+    assert client.get("/api/music").json()[0]["used_by"] >= 1
+    client.delete(f"/api/music/{track['id']}")
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "muzik_bekliyor" and not v["music_approved"] and v["music_track"] is None
+
+
+@pytest.mark.skipif(not (media.tool() and media.tool("ffprobe")), reason="FFmpeg yok")
+def test_real_ffmpeg_pipeline(tmp_path: Path, monkeypatch):
+    """Gerçek FFmpeg: iki kamera hareketli klip, geçiş, ses izi, müzik kısma ve gömülü altyazı."""
+    monkeypatch.undo()  # fake_media'yı kaldır
+    image = tmp_path / "scene.png"
+    media.run(["-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=1", "-frames:v", "1", str(image)])
+    music_file = tmp_path / "music.wav"
+    media.run(["-f", "lavfi", "-i", "sine=frequency=330:duration=2", str(music_file)])
+    line = tmp_path / "line.wav"
+    write_wav(line, 1.2)
+
+    slots = media.timeline([1.2, None])
+    clips = []
+    for n, (slot, motion) in enumerate(zip(slots, ("zoom_in", "pan_left"))):
+        clip = tmp_path / f"clip{n}.mp4"
+        media.render_still(image, clip, slot.clip, motion, 540, 960)
+        assert media.probe_duration(clip) == pytest.approx(slot.clip, abs=0.05)
+        clips.append(clip)
+    total = slots[-1].start + slots[-1].length
+    work = tmp_path / "work"
+    work.mkdir()
+    media.build_voice_track([(line, media.LEAD)], total, work / "voice.wav", work)
+    words = [subtitles.Word("Merhaba", 0.3, 0.8), subtitles.Word("dünya!", 0.9, 1.4)]
+    (work / "subs.ass").write_text(
+        subtitles.ass_word_by_word(subtitles.cues(words, 3, 16, total), 540, 960, "tr"), encoding="utf-8"
+    )
+    out = tmp_path / "final.mp4"
+    media.compose(media.Final(clips, [s.start for s in slots], total, work / "voice.wav", music_file, 0.25,
+                              work / "subs.ass", out), work)
+    assert media.probe_duration(out) == pytest.approx(total, abs=0.1)
+    media.cover(image, tmp_path / "kapak.jpg", 540, 960)
+    assert (tmp_path / "kapak.jpg").stat().st_size > 1000
 
 
 def test_gemini_retries_busy_model_then_falls_back(monkeypatch):
@@ -465,3 +730,18 @@ def test_character_candidates_from_description(fake_gemini, fake_comfy):
 def test_slug_handles_turkish_letters():
     assert worker.slug("İstanbul'da Şeker Güğüm, Çiçek!") == "istanbul-da-seker-gugum-cicek"
     assert worker.slug("???") == "video"
+
+
+def test_gpu_switch_releases_other_engine_once(monkeypatch):
+    from app import gpu
+
+    calls = []
+    monkeypatch.setattr(gpu, "_holder", None)
+    monkeypatch.setitem(gpu._releasers, "comfy", lambda: calls.append("comfy"))
+    with gpu.use("voice"):
+        pass
+    with gpu.use("voice"):
+        pass
+    with gpu.use("comfy"):
+        pass
+    assert calls == ["comfy"]

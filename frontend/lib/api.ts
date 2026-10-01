@@ -39,12 +39,24 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
   del: <T>(path: string) => request<T>("DELETE", path),
-  upload: <T>(path: string, file: File) => {
+  upload: <T>(path: string, file: File, fields: Record<string, string> = {}) => {
     const form = new FormData();
     form.append("file", file);
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
     return request<T>("POST", path, form);
   },
 };
+
+/** Çıktı klasöründeki dosya (final.mp4, kapak.jpg ...). t: önbelleği kırmak için. */
+export const outputUrl = (videoId: number, name: string, t?: string) =>
+  `${API_BASE}/api/videos/${videoId}/output/${name}${t ? `?t=${encodeURIComponent(t)}` : ""}`;
+
+export function formatSeconds(total: number): string {
+  if (!total) return "-";
+  const m = Math.floor(total / 60);
+  const s = Math.round(total % 60);
+  return m ? `${m}:${String(s).padStart(2, "0")}` : `${s} sn`;
+}
 
 export const fileUrl = (rel: string) => `${API_BASE}/files/${rel}`;
 

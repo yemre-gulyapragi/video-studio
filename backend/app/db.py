@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlmodel import Session, SQLModel, create_engine
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -11,8 +11,17 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 engine = create_engine(
     f"sqlite:///{DATA_DIR / 'videostudio.db'}",
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False, "timeout": 30},
 )
+
+
+@event.listens_for(engine, "connect")
+def _sqlite_pragmas(conn, _record) -> None:
+    # Arka plan işçileri yazarken arayüz okumaları beklemesin.
+    cur = conn.cursor()
+    cur.execute("PRAGMA journal_mode=WAL")
+    cur.execute("PRAGMA synchronous=NORMAL")
+    cur.close()
 
 
 def _sql_literal(value) -> str:

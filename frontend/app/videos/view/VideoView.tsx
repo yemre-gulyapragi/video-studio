@@ -2,11 +2,13 @@
 
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Button, Card, ErrorText, MissingList, PageHeader, Progress, StatusBadge } from "@/components/ui";
-import { api, fileUrl, formatMinutes, getOptions } from "@/lib/api";
+import { Button, Card, ErrorText, MissingList, PageHeader, StatusBadge } from "@/components/ui";
+import { api, formatMinutes, formatSeconds, getOptions, outputUrl } from "@/lib/api";
 import { desktop, useHasDesktop } from "@/lib/desktop";
 import type { Options, Video, Workflow } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
+import MusicStep from "./MusicStep";
+import ProductionStep from "./ProductionStep";
 import StoryboardStep from "./StoryboardStep";
 import StoryStep from "./StoryStep";
 
@@ -48,6 +50,7 @@ export default function VideoView() {
   const live = Boolean(
     video &&
       (LIVE.has(video.status) ||
+        (["muzik_bekliyor", "hazir"].includes(video.status) && !video.music_brief) ||
         (video.status === "storyboard_onayi" && video.scenes?.some((s) => ["bekliyor", "uretiliyor"].includes(s.image_status)))),
   );
   if (live !== polling) setPolling(live);
@@ -99,26 +102,8 @@ export default function VideoView() {
           <StoryboardStep video={video} wf={wf} aspect={sceneAspect} act={act} />
         </Step>
 
-        <Step n={3} title="Müzik" state={stateOf("muzik_bekliyor")}>
-          <p className="mb-3 text-sm text-slate-400">{video.music_brief}</p>
-          {video.music_path && <audio controls src={fileUrl(video.music_path)} className="mb-3 w-full" />}
-          {["muzik_bekliyor", "hazir"].includes(video.status) && (
-            <div className="flex flex-col gap-1">
-              <input
-                type="file"
-                accept="audio/*"
-                className="text-sm"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (file) void act(() => api.upload(`/api/videos/${video.id}/music`, file));
-                }}
-              />
-              <span className="text-xs text-slate-500">
-                Şimdilik dosyayı sen atarsın; seçtiğin dosya onay sayılır. Kütüphaneden öneri Faz 4&apos;te.
-              </span>
-            </div>
-          )}
+        <Step n={3} title="Müzik onayı" state={stateOf("muzik_bekliyor")}>
+          <MusicStep video={video} options={options} act={act} />
         </Step>
 
         <Step n={4} title="Kontrol ekranı" state={stateOf("hazir")}>
@@ -130,7 +115,8 @@ export default function VideoView() {
             </p>
           )}
           <p className="mb-3 text-sm text-slate-300">
-            İşçi: Laptop · Tahmini süre: {formatMinutes(video.est_minutes)} · Tahmini maliyet: 0 TL
+            Müzik: {video.music_approved ? (video.music_track?.title ?? "elle atanan dosya") : "onay bekliyor"} · İşçi: Laptop ·
+            Tahmini süre: {formatMinutes(video.est_minutes)} · Tahmini maliyet: 0 TL
           </p>
           <div className="mb-3">
             <MissingList missing={startMissing} />
@@ -148,49 +134,48 @@ export default function VideoView() {
         </Step>
 
         <Step n={5} title="Üretim" state={productionState}>
-          <div className="mb-3 flex items-center gap-3">
-            <Progress value={video.progress} />
-            <span className="w-12 text-right text-sm">{Math.round(video.progress * 100)}%</span>
-          </div>
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            {scenes.map((s) => (
-              <span
-                key={s.id}
-                className={`rounded px-2 py-0.5 text-xs ${s.status === "tamamlandi" ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"}`}
-              >
-                {s.order}
-              </span>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            {PRODUCING.has(video.status) && (
-              <Button variant="ghost" onClick={() => act(() => api.post(`/api/videos/${video.id}/pause`))}>
-                Duraklat
-              </Button>
-            )}
-            {video.status === "duraklatildi" && (
-              <Button onClick={() => act(() => api.post(`/api/videos/${video.id}/resume`))}>Devam et</Button>
-            )}
-            {[...PRODUCING, "duraklatildi"].includes(video.status) && (
-              <Button variant="danger" onClick={() => act(() => api.post(`/api/videos/${video.id}/cancel`))}>
-                İptal
-              </Button>
-            )}
-          </div>
-          {video.error && <p className="mt-2 text-sm text-rose-400">{video.error}</p>}
-          <p className="mt-2 text-xs text-slate-500">Üretim hâlâ sahte: sahneler sırayla tamamlanır, video dosyası çıkmaz (ses ve video Faz 4-5).</p>
+          <ProductionStep video={video} options={options} act={act} />
         </Step>
 
         {video.status === "tamamlandi" && (
           <Card>
-            <h2 className="mb-2 font-medium">Sonuç</h2>
-            <p className="mb-3 break-all text-sm text-slate-300">{video.output_path}</p>
-            <p className="mb-3 text-xs text-slate-500">Şimdilik klasörde yalnızca senaryo.txt var.</p>
-            {hasDesktop && (
-              <Button variant="ghost" onClick={() => void desktop()?.openPath(video.output_path)}>
-                Klasörü aç
-              </Button>
-            )}
+            <h2 className="mb-3 font-medium">Sonuç</h2>
+            <div className="flex flex-wrap gap-5">
+              <video
+                controls
+                src={outputUrl(video.id, "final.mp4", video.updated_at)}
+                poster={outputUrl(video.id, "kapak.jpg", video.updated_at)}
+                className="max-h-[70vh] rounded-md bg-black"
+                style={{ aspectRatio: sceneAspect, width: sceneAspect.startsWith("9") ? 320 : 560 }}
+              />
+              <div className="flex min-w-60 flex-1 flex-col gap-3">
+                <p className="text-sm text-slate-300">
+                  {formatSeconds(video.duration_sec)} · {scenes.length} sahne · {label(options.subtitle_styles, wf?.subtitle_style ?? null)}
+                </p>
+                {video.publish_text && (
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-xs text-slate-400">
+                      Başlık, açıklama, etiketler
+                      <button className="text-indigo-300 hover:underline" onClick={() => void navigator.clipboard.writeText(video.publish_text)}>
+                        Kopyala
+                      </button>
+                    </div>
+                    <pre className="whitespace-pre-wrap rounded-md bg-slate-950 p-3 font-sans text-sm text-slate-300">{video.publish_text}</pre>
+                  </div>
+                )}
+                <p className="break-all text-xs text-slate-500">{video.output_path}</p>
+                <div className="flex gap-2">
+                  {hasDesktop && (
+                    <Button variant="ghost" onClick={() => void desktop()?.openPath(video.output_path)}>
+                      Klasörü aç
+                    </Button>
+                  )}
+                  <a className="text-sm text-indigo-300 hover:underline" href={outputUrl(video.id, "altyazi.srt")} download>
+                    altyazi.srt
+                  </a>
+                </div>
+              </div>
+            </div>
           </Card>
         )}
       </div>

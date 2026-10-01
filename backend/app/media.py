@@ -1,0 +1,225 @@
+"""FFmpeg işleri: kamera hareketli sahne klibi, ses izi, altyazı gömme ve final birleştirme."""
+
+import array
+import json
+import shutil
+import subprocess
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.db import ROOT_DIR
+
+FPS = 30
+XFADE = 0.4  # sahneler arası geçiş
+LEAD = 0.25  # sahne başında replikten önceki sessizlik
+TAIL = 0.5  # replikten sonra
+SILENT_SCENE = 3.5  # konuşmasız sahne
+MIN_SCENE = 2.5
+ZOOM = 0.12
+VOICE_RATE = 24000
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+TR_FOLD = str.maketrans("çğıöşüİI", "cgiosuii")
+
+
+class MediaError(Exception):
+    pass
+
+
+def tool(name: str = "ffmpeg") -> str | None:
+    local = ROOT_DIR / "engines" / "ffmpeg" / "bin" / f"{name}.exe"
+    return str(local) if local.exists() else shutil.which(name)
+
+
+def run(args: list[str], cwd: Path | None = None) -> None:
+    exe = tool()
+    if not exe:
+        raise MediaError("FFmpeg bulunamadı. Proje klasöründe scripts\\ses_kur.py çalıştırılmalı.")
+    proc = subprocess.run(
+        [exe, "-hide_banner", "-loglevel", "error", "-y", *args],
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=NO_WINDOW,
+    )
+    if proc.returncode != 0:
+        raise MediaError(f"FFmpeg hatası: {proc.stderr.strip()[-800:]}")
+
+
+def probe_duration(path: Path) -> float:
+    exe = tool("ffprobe")
+    if not exe:
+        raise MediaError("ffprobe bulunamadı")
+    proc = subprocess.run(
+        [exe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+        capture_output=True,
+        text=True,
+        creationflags=NO_WINDOW,
+    )
+    try:
+        return float(json.loads(proc.stdout)["format"]["duration"])
+    except (KeyError, ValueError, json.JSONDecodeError):
+        raise MediaError(f"Ses dosyası okunamadı: {path.name}")
+
+
+@dataclass
+class Slot:
+    start: float  # sahnenin final videodaki başlangıcı
+    length: float  # sahneye ayrılan süre
+    clip: float  # klip uzunluğu: sonraki sahneyle geçiş kadar fazlası var
+
+
+def timeline(audio_durations: list[float | None], scene_min: float = 0.0) -> list[Slot]:
+    """None: konuşmasız sahne. Replik sahne başlangıcından LEAD saniye sonra başlar.
+
+    scene_min: seçilen video süresi / sahne sayısı. Kısa replikli sahne bu süreye uzatılır
+    (kalan kısımda müzik açılır), böylece video seçilen süreden kısa kalmaz.
+    """
+    slots, t = [], 0.0
+    for i, dur in enumerate(audio_durations):
+        length = max(MIN_SCENE, LEAD + dur + TAIL) if dur else SILENT_SCENE
+        length = max(length, scene_min)
+        clip = length + (XFADE if i < len(audio_durations) - 1 else 0.0)
+        slots.append(Slot(round(t, 3), round(length, 3), round(clip, 3)))
+        t += length
+    return slots
+
+
+def pick_motion(camera: str, order: int) -> str:
+    c = camera.translate(TR_FOLD).lower()
+    if any(k in c for k in ("uzaklas", "zoom out", "geri cekil", "acil")):
+        return "zoom_out"
+    if "sola" in c:
+        return "pan_left"
+    if "saga" in c:
+        return "pan_right"
+    if "yukari" in c:
+        return "pan_up"
+    if "asagi" in c:
+        return "pan_down"
+    if any(k in c for k in ("yaklas", "yakinlas", "zoom", "ice dogru", "odaklan")):
+        return "zoom_in"
+    if any(k in c for k in ("pan", "kaydir", "takip")):
+        return "pan_right" if order % 2 else "pan_left"
+    return "zoom_in" if order % 2 else "zoom_out"
+
+
+def _motion(motion: str, frames: int) -> tuple[str, str, str]:
+    p = f"(on/{max(frames - 1, 1)})"
+    cx, cy = "(iw-iw/zoom)/2", "(ih-ih/zoom)/2"
+    full = f"{1 + ZOOM}"
+    return {
+        "zoom_in": (f"1+{ZOOM}*{p}", cx, cy),
+        "zoom_out": (f"{full}-{ZOOM}*{p}", cx, cy),
+        "pan_right": (full, f"(iw-iw/zoom)*{p}", cy),
+        "pan_left": (full, f"(iw-iw/zoom)*(1-{p})", cy),
+        "pan_down": (full, cx, f"(ih-ih/zoom)*{p}"),
+        "pan_up": (full, cx, f"(ih-ih/zoom)*(1-{p})"),
+    }[motion]
+
+
+def render_still(image: Path, out: Path, seconds: float, motion: str, width: int, height: int) -> None:
+    """Görselden kamera hareketli klip. Titreme olmasın diye görsel önce iki katına büyütülür."""
+    frames = max(int(round(seconds * FPS)), 2)
+    z, x, y = _motion(motion, frames)
+    vf = (
+        f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={width * 2}:{height * 2},"
+        f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={width}x{height}:fps={FPS},"
+        "format=yuv420p"
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp.mp4")
+    run(["-i", str(image), "-vf", vf, "-frames:v", str(frames), "-an",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(tmp)])
+    tmp.replace(out)
+
+
+def cover(image: Path, out: Path, width: int, height: int) -> None:
+    run(["-i", str(image), "-vf",
+         f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}",
+         "-frames:v", "1", "-q:v", "2", str(out)])
+
+
+def to_voice_pcm(src: Path, dst: Path) -> None:
+    run(["-i", str(src), "-ac", "1", "-ar", str(VOICE_RATE), "-sample_fmt", "s16", str(dst)])
+
+
+def build_voice_track(parts: list[tuple[Path, float]], total: float, out: Path, work: Path) -> None:
+    """Replikleri sahne başlangıçlarına yerleştirip tek mono iz yazar (24 kHz, 16 bit)."""
+    samples = array.array("h", bytes(int(total * VOICE_RATE) * 2))
+    for n, (path, start) in enumerate(parts):
+        with wave.open(str(path), "rb") as w:
+            ok = (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, VOICE_RATE)
+        if not ok:
+            converted = work / f"pcm_{n}.wav"
+            to_voice_pcm(path, converted)
+            path = converted
+        with wave.open(str(path), "rb") as w:
+            data = array.array("h", w.readframes(w.getnframes()))
+        offset = int(start * VOICE_RATE)
+        end = min(offset + len(data), len(samples))
+        samples[offset:end] = data[: end - offset]
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(VOICE_RATE)
+        w.writeframes(samples.tobytes())
+
+
+@dataclass
+class Final:
+    clips: list[Path]
+    starts: list[float]  # her klibin final videodaki başlangıcı
+    total: float
+    voice: Path
+    music: Path | None
+    music_volume: float
+    ass: Path | None  # gömülecek altyazı; None ise gömülmez
+    out: Path
+
+
+def compose(job: Final, work: Path) -> None:
+    n = len(job.clips)
+    inputs: list[str] = []
+    for c in job.clips:
+        inputs += ["-i", str(c)]
+    inputs += ["-i", str(job.voice)]
+    if job.music:
+        inputs += ["-stream_loop", "-1", "-i", str(job.music)]
+
+    graph = []
+    prev = "[0:v]"
+    for i in range(1, n):
+        graph.append(f"{prev}[{i}:v]xfade=transition=fade:duration={XFADE}:offset={job.starts[i]:.3f}[x{i}]")
+        prev = f"[x{i}]"
+    subs = f"ass={job.ass.name}," if job.ass else ""
+    graph.append(f"{prev}{subs}format=yuv420p[vout]")
+
+    stereo = "aformat=sample_rates=48000:channel_layouts=stereo"
+    master = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+    if job.music:
+        fade_out = max(job.total - 2.0, 0)
+        graph += [
+            f"[{n}:a]{stereo},asplit=2[voice][key]",
+            f"[{n + 1}:a]{stereo},atrim=0:{job.total:.3f},asetpts=N/SR/TB,volume={job.music_volume:.3f},"
+            f"afade=t=in:d=1,afade=t=out:st={fade_out:.3f}:d=2[bed]",
+            "[bed][key]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=400[duck]",
+            f"[voice][duck]amix=inputs=2:normalize=0:duration=first,{master}[aout]",
+        ]
+    else:
+        graph.append(f"[{n}:a]{stereo},{master}[aout]")
+
+    script = work / "graph.txt"
+    script.write_text(";\n".join(graph), encoding="utf-8")
+    tmp = job.out.with_suffix(".tmp.mp4")
+    run(
+        [*inputs, "-/filter_complex", script.name, "-map", "[vout]", "-map", "[aout]",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-r", str(FPS),
+         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{job.total:.3f}", str(tmp)],
+        cwd=work,
+    )
+    tmp.replace(job.out)

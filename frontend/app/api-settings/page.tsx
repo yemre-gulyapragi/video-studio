@@ -4,7 +4,7 @@ import { useState } from "react";
 import SettingsForm, { SecretInput } from "@/components/SettingsForm";
 import { Button, Card, ErrorText, Field, PageHeader } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { EngineStatus } from "@/lib/types";
+import type { EngineStatus, VoiceStatus } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
 
 // videostudio.md bölüm 8 ile aynı. Lisanslar kurulumdan önce yeniden doğrulanır.
@@ -14,12 +14,12 @@ const MODELS = [
   { job: "Karakter tutarlı görsel", model: "SDXL base 1.0 + isteğe bağlı LoRA", license: "CreativeML OpenRAIL++-M", phase: 3 },
   { job: "Hızlı görsel (8 adım)", model: "SDXL-Lightning LoRA", license: "CreativeML OpenRAIL++-M", phase: 3 },
   { job: "Yüz / karakter benzerliği", model: "IP-Adapter Plus SDXL + CLIP ViT-H", license: "Apache 2.0 · MIT", phase: 3 },
-  { job: "Seslendirme", model: "Chatterbox Multilingual", license: "Kurulumda doğrulanacak", phase: 4 },
-  { job: "Altyazı", model: "faster-whisper", license: "MIT", phase: 4 },
+  { job: "Seslendirme ve ses klonlama", model: "Chatterbox Multilingual 0.1.7", license: "MIT (1 Ekim 2026 doğrulandı)", phase: 4 },
+  { job: "Altyazı zamanlaması", model: "faster-whisper + Whisper large-v3-turbo", license: "MIT · MIT", phase: 4 },
   { job: "Görselden video", model: "LTX-Video (FramePack yedek)", license: "Sürüme göre doğrulanacak", phase: 5 },
   { job: "Dudak senkronu (gerçekçi)", model: "LatentSync veya MuseTalk", license: "Kurulumda doğrulanacak", phase: 5 },
   { job: "Ağız hareketi (anime / 3D)", model: "Kendi kodumuz", license: "Lisans gerekmez", phase: 5 },
-  { job: "Birleştirme, kamera hareketi", model: "FFmpeg", license: "LGPL / GPL", phase: 4 },
+  { job: "Birleştirme, kamera hareketi", model: "FFmpeg", license: "LGPL / GPL · ayrı program", phase: 4 },
   { job: "Bulut video (elle gönderim)", model: "Wan (RunPod üzerinde)", license: "Apache 2.0", phase: 7 },
 ];
 
@@ -93,11 +93,38 @@ function EngineCard() {
   );
 }
 
+function VoiceCard() {
+  const { data: v } = useLoad<VoiceStatus>("/api/engine/voice", 10000);
+  return (
+    <Card className="mb-6 flex flex-col gap-3">
+      <div className="text-sm font-medium">Ses motoru (Chatterbox + faster-whisper) ve FFmpeg</div>
+      {!v ? (
+        <p className="text-sm text-slate-400">Kontrol ediliyor...</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <Check ok={v.installed} label="Ses ortamı kurulu" />
+            <Check ok={v.models.tts} label="Chatterbox Multilingual" />
+            <Check ok={v.models.whisper} label="Whisper large-v3-turbo" />
+            <Check ok={v.ffmpeg} label="FFmpeg" />
+          </div>
+          <p className="text-xs text-slate-500">
+            {v.installed && v.models.tts && v.models.whisper && v.ffmpeg
+              ? "Üretimde her aşama için açılır, iş bitince kapanır; ekran kartı belleğini ComfyUI ile sırayla kullanır."
+              : "Kurulum: proje klasöründe .venv\\Scripts\\python.exe scripts\\ses_kur.py (yaklaşık 8 GB, kaldığı yerden devam eder)."}
+          </p>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export default function ApiSettingsPage() {
   return (
     <>
       <PageHeader title="API / Motor Ayarları" />
       <EngineCard />
+      <VoiceCard />
       <SettingsForm>
         {(s) => (
           <>
@@ -136,6 +163,30 @@ export default function ApiSettingsPage() {
                     step={0.05}
                     value={s.values.ipadapter_weight ?? "0.5"}
                     onChange={(e) => s.set("ipadapter_weight", e.target.value)}
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="Ses duygu yoğunluğu" hint="0.3 düz · 0.5 doğal · 0.8 abartılı. Sahne duygusuna göre ±0.15 oynar.">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0.25}
+                    max={1}
+                    step={0.05}
+                    value={s.values.voice_exaggeration ?? "0.5"}
+                    onChange={(e) => s.set("voice_exaggeration", e.target.value)}
+                  />
+                </Field>
+                <Field label="Müzik seviyesi" hint="Konuşma yokken müziğin gücü (0-1). Konuşma sırasında ayrıca kısılır.">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={s.values.music_volume ?? "0.25"}
+                    onChange={(e) => s.set("music_volume", e.target.value)}
                   />
                 </Field>
               </div>

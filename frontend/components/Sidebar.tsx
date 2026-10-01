@@ -7,6 +7,7 @@ const ITEMS = [
   { href: "/", label: "Dashboard" },
   { href: "/workflows/", label: "Workflow'lar" },
   { href: "/characters/", label: "Karakter Kütüphanesi" },
+  { href: "/music/", label: "Müzik Kütüphanesi" },
   { href: "/queue/", label: "Üretim Kuyruğu" },
   { href: "/api-settings/", label: "API / Motor Ayarları" },
   { href: "/settings/", label: "Ayarlar" },
@@ -33,7 +34,7 @@ export default function Sidebar() {
           {item.label}
         </Link>
       ))}
-      <div className="mt-auto px-3 text-xs text-slate-500">Faz 3 · gerçek hikaye ve storyboard, sahte üretim</div>
+      <div className="mt-auto px-3 text-xs text-slate-500">Faz 4 · ses, altyazı, müzik ve birleştirme</div>
     </nav>
   );
 }

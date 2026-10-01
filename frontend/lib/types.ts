@@ -13,6 +13,27 @@ export type Options = {
   scene_modes: Option[];
   story_modes: Option[];
   video_statuses: Option[];
+  production_stages: Option[];
+  music_moods: Option[];
+  music_tempos: Option[];
+};
+
+export type MusicTrack = {
+  id: number;
+  path: string;
+  title: string;
+  mood: string;
+  tempo: string;
+  genre: string;
+  duration_sec: number;
+  created_at: string;
+  used_by?: number;
+};
+
+export type VoiceStatus = {
+  installed: boolean;
+  models: { tts: boolean; whisper: boolean };
+  ffmpeg: boolean;
 };
 
 export type Workflow = {
@@ -95,6 +116,11 @@ export type Scene = SceneFields & {
   image_error: string;
   image_path: string | null;
   ref_character_id: number | null;
+  audio_path: string | null;
+  audio_duration: number;
+  words_json: string;
+  clip_path: string | null;
+  clip_duration: number;
 };
 
 export type Video = {
@@ -114,6 +140,14 @@ export type Video = {
   music_brief: string;
   music_path: string | null;
   music_approved: boolean;
+  music_suggested_id: number | null;
+  music_track_id: number | null;
+  music_suggested: MusicTrack | null;
+  music_track: MusicTrack | null;
+  publish_text: string;
+  stage: string;
+  stage_label: string;
+  duration_sec: number;
   worker: string;
   progress: number;
   est_minutes: number;

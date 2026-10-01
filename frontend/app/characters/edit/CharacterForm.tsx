@@ -7,6 +7,42 @@ import { api, fileUrl } from "@/lib/api";
 import type { Character } from "@/lib/types";
 
 type Form = Pick<Character, "name" | "personality" | "description" | "creation_method">;
+
+function VoicePreview({ characterId }: { characterId: number }) {
+  const [language, setLanguage] = useState("tr");
+  const [busy, setBusy] = useState(false);
+  const [src, setSrc] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const listen = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<{ path: string }>(`/api/characters/${characterId}/voice-preview`, { language });
+      setSrc(`${fileUrl(r.path)}?t=${Date.now()}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-slate-800 p-3">
+      <div className="flex items-center gap-2">
+        <select className="input w-32" value={language} onChange={(e) => setLanguage(e.target.value)} disabled={busy}>
+          <option value="tr">Türkçe</option>
+          <option value="en">İngilizce</option>
+        </select>
+        <Button variant="ghost" onClick={listen} disabled={busy}>
+          {busy ? "Okutuluyor (~30 sn)..." : "Klonlanan sesi dene"}
+        </Button>
+      </div>
+      {src && <audio controls autoPlay src={src} className="w-full" />}
+      <ErrorText error={error} />
+    </div>
+  );
+}
 const EMPTY: Form = { name: "", personality: "", description: "", creation_method: "foto" };
 
 export default function CharacterForm() {
@@ -236,7 +272,10 @@ export default function CharacterForm() {
                 if (file) void run(() => api.upload<Character>(`/api/characters/${saved!.id}/voice`, file));
               }}
             />
-            <p className="text-xs text-slate-500">Birkaç saniyelik temiz kayıt. Klonlama Faz 4&apos;te.</p>
+            <p className="text-xs text-slate-500">
+              5-10 saniyelik, arka planı sessiz, tek kişilik kayıt. Bu sesten Türkçe ve İngilizce klonlanır.
+            </p>
+            {saved?.voice_path && <VoicePreview characterId={saved.id} />}
           </Card>
         </div>
       </div>

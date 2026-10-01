@@ -1,13 +1,16 @@
+import shutil
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from app import imaging, options, story
-from app.db import get_session
+from app.db import UPLOAD_DIR, get_session
 from app.files import AUDIO_TYPES, delete_file, save_upload
-from app.models import Character, Scene, Video, Workflow, now
+from app.models import Character, MusicTrack, Scene, Video, Workflow, now
 from app.validation import estimate_minutes, video_missing
 
 router = APIRouter(prefix="/api/videos", tags=["videolar"])
@@ -48,11 +51,19 @@ class RewriteIn(BaseModel):
 
 def serialize(session: Session, v: Video, with_scenes: bool = False) -> dict:
     wf = session.get(Workflow, v.workflow_id)
+
+    def track(track_id: Optional[int]) -> Optional[dict]:
+        t = session.get(MusicTrack, track_id) if track_id else None
+        return t.model_dump() if t else None
+
     data = {
         **v.model_dump(),
         "workflow_name": wf.name if wf else "",
         "status_label": options.VIDEO_STATUSES.get(v.status, v.status),
+        "stage_label": options.PRODUCTION_STAGES.get(v.stage, ""),
         "missing": video_missing(session, v),
+        "music_suggested": track(v.music_suggested_id),
+        "music_track": track(v.music_track_id),
     }
     if with_scenes:
         names = {c.id: c.name for c in session.exec(select(Character)).all()}
@@ -294,12 +305,25 @@ def approve_storyboard(video_id: int, session: Session = Depends(get_session)):
     ).first()
     if not_ready:
         raise HTTPException(409, f"Sahne {not_ready.order} görseli hazır değil")
-    v.music_brief = "Taslak müzik tarifi – Faz 4'te sistem duygu, tempo ve türe göre yazacak."
+    v.music_brief = ""
     touch(v, "hazir" if v.music_approved else "muzik_bekliyor")
     session.add(v)
     session.commit()
     session.refresh(v)
     return serialize(session, v, with_scenes=True)
+
+
+def music_step(session: Session, video_id: int) -> Video:
+    v = get_or_404(session, video_id)
+    if v.status not in options.MUSIC_STATUSES:
+        raise HTTPException(409, "Müzik storyboard onayından sonra, üretimden önce atanır")
+    return v
+
+
+def drop_own_music(v: Video) -> None:
+    """Videoya elle atanmış dosyayı siler; kütüphane parçasına dokunmaz."""
+    if v.music_track_id is None:
+        delete_file(v.music_path)
 
 
 @router.post("/{video_id}/music")
@@ -308,17 +332,57 @@ def upload_music(
     file: UploadFile = File(...),
     session: Session = Depends(get_session),
 ):
-    v = get_or_404(session, video_id)
-    if v.status not in ("muzik_bekliyor", "hazir"):
-        raise HTTPException(409, "Müzik storyboard onayından sonra atanır")
-    delete_file(v.music_path)
-    v.music_path = save_upload(file, f"videos/{v.id}", AUDIO_TYPES)
-    v.music_approved = True
+    v = music_step(session, video_id)
+    path = save_upload(file, f"videos/{v.id}", AUDIO_TYPES)
+    drop_own_music(v)
+    v.music_path, v.music_track_id, v.music_approved = path, None, True
     touch(v, "hazir")
     session.add(v)
     session.commit()
     session.refresh(v)
     return serialize(session, v, with_scenes=True)
+
+
+class MusicChoiceIn(BaseModel):
+    track_id: int
+
+
+@router.post("/{video_id}/music/approve")
+def approve_music(video_id: int, data: MusicChoiceIn, session: Session = Depends(get_session)):
+    v = music_step(session, video_id)
+    track = session.get(MusicTrack, data.track_id)
+    if not track:
+        raise HTTPException(404, "Parça bulunamadı")
+    drop_own_music(v)
+    v.music_path, v.music_track_id, v.music_approved = track.path, track.id, True
+    touch(v, "hazir")
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
+@router.post("/{video_id}/music/rebrief")
+def rebrief_music(video_id: int, session: Session = Depends(get_session)):
+    v = music_step(session, video_id)
+    v.music_brief = ""
+    touch(v)
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
+OUTPUT_FILES = {"final.mp4", "kapak.jpg", "altyazi.srt", "baslik_aciklama.txt", "senaryo.txt"}
+
+
+@router.get("/{video_id}/output/{name}")
+def output_file(video_id: int, name: str, session: Session = Depends(get_session)):
+    v = get_or_404(session, video_id)
+    path = Path(v.output_path) / name if v.output_path else None
+    if name not in OUTPUT_FILES or not path or not path.is_file():
+        raise HTTPException(404, "Dosya bulunamadı")
+    return FileResponse(path)
 
 
 @router.post("/{video_id}/start")
@@ -331,6 +395,7 @@ def start_video(video_id: int, session: Session = Depends(get_session)):
         raise HTTPException(409, "Video kontrol ekranında değil")
     wf = session.get(Workflow, v.workflow_id)
     v.est_minutes = estimate_minutes(wf)
+    v.progress, v.stage, v.error = 0.0, "", ""
     v.worker = "laptop"
     touch(v, "kuyrukta")
     session.add(v)
@@ -352,9 +417,11 @@ def pause_video(video_id: int, session: Session = Depends(get_session)):
 
 @router.post("/{video_id}/resume")
 def resume_video(video_id: int, session: Session = Depends(get_session)):
+    """Duraklatılan veya hata veren iş kalan parçadan devam eder."""
     v = get_or_404(session, video_id)
-    if v.status != "duraklatildi":
+    if v.status not in ("duraklatildi", "hata"):
         raise HTTPException(409, "Video duraklatılmış değil")
+    v.error = ""
     touch(v, "kuyrukta")
     session.add(v)
     session.commit()
@@ -378,9 +445,9 @@ def delete_video(video_id: int, session: Session = Depends(get_session)):
     if v.status == "uretiliyor":
         raise HTTPException(409, "Üretilen işi silmeden önce duraklat veya iptal et")
     for s in session.exec(select(Scene).where(Scene.video_id == v.id)):
-        delete_file(s.image_path)
         session.delete(s)
-    delete_file(v.music_path)
+    drop_own_music(v)
     session.delete(v)
     session.commit()
+    shutil.rmtree(UPLOAD_DIR / "videos" / str(video_id), ignore_errors=True)
     return {"ok": True}
