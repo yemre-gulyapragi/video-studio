@@ -7,9 +7,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app import story, worker
+from app import comfy_process, imaging, story, worker
 from app.db import ROOT_DIR, UPLOAD_DIR, init_db
-from app.routers import characters, dashboard, settings, videos, workflows
+from app.routers import characters, dashboard, engine, settings, videos, workflows
 
 FRONTEND_DIR = Path(os.environ.get("VS_FRONTEND_DIR", ROOT_DIR / "frontend" / "out"))
 
@@ -17,10 +17,15 @@ FRONTEND_DIR = Path(os.environ.get("VS_FRONTEND_DIR", ROOT_DIR / "frontend" / "o
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    tasks = [asyncio.create_task(worker.run_forever()), asyncio.create_task(story.run_forever())]
+    tasks = [
+        asyncio.create_task(worker.run_forever()),
+        asyncio.create_task(story.run_forever()),
+        asyncio.create_task(imaging.run_forever()),
+    ]
     yield
     for task in tasks:
         task.cancel()
+    comfy_process.stop()
 
 
 app = FastAPI(title="Video Studio", lifespan=lifespan)
@@ -33,7 +38,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (dashboard, workflows, characters, videos, settings):
+for r in (dashboard, workflows, characters, videos, settings, engine):
     app.include_router(r.router)
 
 app.mount("/files", StaticFiles(directory=UPLOAD_DIR), name="files")

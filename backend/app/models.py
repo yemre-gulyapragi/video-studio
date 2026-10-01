@@ -41,6 +41,9 @@ class Character(SQLModel, table=True):
     creation_method: str = "foto"  # foto | tarif
     voice_path: Optional[str] = None
     lora_path: Optional[str] = None
+    # Görsel modeli için İngilizce görünüş etiketi; prompt_src değişince yeniden yazılır.
+    prompt_en: str = ""
+    prompt_src: str = ""
     created_at: datetime = Field(default_factory=now)
 
 
@@ -48,6 +51,19 @@ class CharacterImage(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     character_id: int = Field(foreign_key="character.id", index=True)
     path: str
+
+
+class CharacterCandidate(SQLModel, table=True):
+    """Tariften üretilen aday görsel. Seçilen aday referans görsele kopyalanır."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    character_id: int = Field(foreign_key="character.id", index=True)
+    style: str = "3d"
+    seed: int = 0
+    path: Optional[str] = None
+    status: str = "bekliyor"  # bekliyor | uretiliyor | hazir | hata
+    error: str = ""
+    created_at: datetime = Field(default_factory=now)
 
 
 class Video(SQLModel, table=True):
@@ -88,6 +104,11 @@ class Scene(SQLModel, table=True):
     emotion: str = ""
     camera: str = ""
     kind: str = "kamera"  # video | kamera
+    image_prompt: str = ""  # SDXL'e giden tam İngilizce prompt; Onay 2'de düzenlenir
+    image_seed: int = 0
+    image_status: str = "yok"  # yok | bekliyor | uretiliyor | hazir | hata
+    image_error: str = ""
+    ref_character_id: Optional[int] = Field(default=None, foreign_key="character.id")
     image_path: Optional[str] = None
     audio_path: Optional[str] = None
     clip_path: Optional[str] = None

@@ -253,7 +253,7 @@ Kural: varsayılan olarak **ticari kullanıma açık, ücretsiz, açık kaynak**
 | İş | Araç / Model | Not |
 |---|---|---|
 | Hikaye ve senaryo | **Gemini API** (ücretsiz kota) | Kilitli istisna (1 Ekim 2026). Açık kaynak değil. Yerel hikaye modeli yok. |
-| Karakter tutarlı görsel | **SDXL + isteğe bağlı karakter LoRA'sı** | LoRA bulutta bir kere, ücretli eğitilir, sonra 6 GB'ta kullanılır. LoRA yoksa referans görsel + sabit tarif. |
+| Karakter tutarlı görsel | **SDXL + isteğe bağlı karakter LoRA'sı** | LoRA bulutta bir kere, ücretli eğitilir, sonra 6 GB'ta kullanılır. LoRA yoksa referans görsel (IP-Adapter Plus, Apache 2.0) + sabit tarif. Hızlı mod SDXL-Lightning 8 adım. |
 | Görselden video | **FramePack** veya **LTX-Video** | 6 GB'ta çalışır ama yavaş. Lisans sürüme göre tekrar bakılacak. |
 | Seslendirme | **Chatterbox Multilingual** (öneri) | XTTS yerine. Türkçe ve ses klonlama. Lisans kurulumda doğrulanacak. |
 | Dudak senkronu (gerçekçi) | **LatentSync** veya **MuseTalk** | Wav2Lip yok. MuseTalk yardımcı modellerinin lisansı ayrıca bakılacak. |
@@ -542,6 +542,7 @@ Bu kararlar o gün dosyaya yazılamadı (ödeme hatası). 1 Ekim 2026'da işlend
 - Aylık harcama tavanı yoktur. Dashboard tutarı gösterir ve uyarı verir. Limitle bulut işçisini kapatan kural yoktur.
 - Masaüstü kabuğu **Electron** (1 Ekim kararı; Tauri için gereken Rust bu makinede yok). Ses modeli adayı Chatterbox Multilingual'dır; kurulumda lisans doğrulanır.
 - Hikaye modeli (Faz 2): önce `gemini-flash-latest`, yoğunsa veya kotası bittiyse `gemini-flash-lite-latest`. İkisi de API / Motor Ayarları'ndan değiştirilebilir. Gemini her sahneyi JSON şemasıyla döndürür: konuşmacı (yalnızca workflow karakterleri, anlatıcı veya "konuşma yok"), replik (video dilinde), görsel tarif, ortam, duygu, kamera ve sahne tipi (video veya kamera hareketi). Görsel tarif, ortam, duygu ve kamera Türkçe yazılır.
+- Görsel (Faz 3): taşınabilir ComfyUI (cu126 paketi; bu makinenin 546 sürücüsüyle çalışır) `engines/` altına kurulur, uygulama ilk görsel işinde kendisi açar ve kapanırken kapatır. Model: SDXL base 1.0; varsayılan hızlı mod SDXL-Lightning 8 adım LoRA'sı (OpenRAIL++-M), istenirse 28 adımlık kaliteli mod. Karakter benzerliği LoRA yoksa IP-Adapter Plus SDXL (Apache 2.0) + CLIP ViT-H (MIT) ile referans görselden gelir; InstantID kullanılmaz. Gemini, Türkçe sahne tarifinden İngilizce SDXL promptu ve karakter başına sabit İngilizce görünüş etiketi yazar; etiket karakterde saklanır, tarif değişince yenilenir. Prompt = tarz + sahne + karakter etiketleri. Görsel boyutu formata göre: 9:16 768×1344, 16:9 1344×768, 4:5 896×1152, 1:1 1024×1024. Tariften karakter: 4 aday üretilir, seçilen referans görsele kopyalanır. Onay 2'de her sahne tek tek yeniden üretilir, prompt düzenlenir, video/kamera seçilir; tüm görseller hazır olmadan onaylanamaz.
 
 ### Bilinçli olarak ertelenenler
 - Aylık ekran kartlı sunucu (EniyiSunucum, KavesNET, SistemDC, Hetzner fiyatları bölüme 17'de).

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from app import options, story
+from app import imaging, options, story
 from app.db import get_session
 from app.files import AUDIO_TYPES, delete_file, save_upload
 from app.models import Character, Scene, Video, Workflow, now
@@ -172,10 +172,112 @@ def approve_story(video_id: int, session: Session = Depends(get_session)):
     v = get_or_404(session, video_id)
     if v.status != "hikaye_onayi":
         raise HTTPException(409, "Video hikaye onayı aşamasında değil")
-    if not session.exec(select(Scene).where(Scene.video_id == v.id)).first():
+    scenes = session.exec(select(Scene).where(Scene.video_id == v.id)).all()
+    if not scenes:
         raise HTTPException(409, "Onaylanacak sahne yok")
+    for s in scenes:
+        delete_file(s.image_path)
+        s.image_path, s.image_prompt, s.image_error = None, "", ""
+        s.image_seed, s.image_status = imaging.new_seed(), "bekliyor"
+        session.add(s)
     v.script = story.render_script(session, v)
-    touch(v, "storyboard_onayi")
+    v.error = ""
+    touch(v, "gorsel_uretiliyor")
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
+@router.post("/{video_id}/back-to-story")
+def back_to_story(video_id: int, session: Session = Depends(get_session)):
+    v = get_or_404(session, video_id)
+    if v.status not in options.STORYBOARD_STATUSES:
+        raise HTTPException(409, "Video storyboard aşamasında değil")
+    for s in session.exec(select(Scene).where(Scene.video_id == v.id)):
+        if s.image_status in ("bekliyor", "uretiliyor"):
+            s.image_status = "yok"
+            session.add(s)
+    v.error = ""
+    touch(v, "hikaye_onayi")
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
+@router.post("/{video_id}/retry-images")
+def retry_images(video_id: int, session: Session = Depends(get_session)):
+    v = get_or_404(session, video_id)
+    if v.status not in ("gorsel_hatasi", "storyboard_onayi"):
+        raise HTTPException(409, "Yeniden denenecek görsel yok")
+    for s in session.exec(select(Scene).where(Scene.video_id == v.id)):
+        if s.image_status in ("hata", "yok"):
+            s.image_status, s.image_error = "bekliyor", ""
+            session.add(s)
+    v.error = ""
+    touch(v, "gorsel_uretiliyor")
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
+def storyboard_scene(session: Session, video_id: int, scene_id: int) -> tuple[Video, Scene]:
+    v = get_or_404(session, video_id)
+    if v.status not in options.STORYBOARD_STATUSES:
+        raise HTTPException(409, "Sahne görselleri yalnızca storyboard aşamasında değişir")
+    s = session.get(Scene, scene_id)
+    if not s or s.video_id != v.id:
+        raise HTTPException(404, "Sahne bulunamadı")
+    return v, s
+
+
+class SceneEditIn(BaseModel):
+    kind: Optional[str] = None
+    image_prompt: Optional[str] = None
+
+
+@router.put("/{video_id}/scenes/{scene_id}")
+def update_scene(video_id: int, scene_id: int, data: SceneEditIn, session: Session = Depends(get_session)):
+    v, s = storyboard_scene(session, video_id, scene_id)
+    if data.kind is not None:
+        wf = session.get(Workflow, v.workflow_id)
+        if data.kind not in ("video", "kamera"):
+            raise HTTPException(400, "Sahne türü video veya kamera olmalı")
+        if wf.scene_mode == "tam" and data.kind != "video":
+            raise HTTPException(400, "Tam video modunda her sahne video kliptir")
+        s.kind = data.kind
+    if data.image_prompt is not None:
+        s.image_prompt = data.image_prompt.strip()
+    session.add(s)
+    touch(v)
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
+class RegenerateIn(BaseModel):
+    image_prompt: Optional[str] = None
+    keep_seed: bool = False
+
+
+@router.post("/{video_id}/scenes/{scene_id}/regenerate")
+def regenerate_scene(video_id: int, scene_id: int, data: RegenerateIn, session: Session = Depends(get_session)):
+    v, s = storyboard_scene(session, video_id, scene_id)
+    if s.image_status == "uretiliyor":
+        raise HTTPException(409, "Bu sahne şu an üretiliyor")
+    if data.image_prompt is not None and data.image_prompt.strip():
+        s.image_prompt = data.image_prompt.strip()
+    if not data.keep_seed:
+        s.image_seed = imaging.new_seed()
+    s.image_status, s.image_error = "bekliyor", ""
+    session.add(s)
+    if v.status == "gorsel_hatasi":
+        v.error = ""
+        v.status = "gorsel_uretiliyor"
+    touch(v)
     session.add(v)
     session.commit()
     session.refresh(v)
@@ -187,6 +289,11 @@ def approve_storyboard(video_id: int, session: Session = Depends(get_session)):
     v = get_or_404(session, video_id)
     if v.status != "storyboard_onayi":
         raise HTTPException(409, "Video storyboard onayı aşamasında değil")
+    not_ready = session.exec(
+        select(Scene).where(Scene.video_id == v.id, Scene.image_status != "hazir")
+    ).first()
+    if not_ready:
+        raise HTTPException(409, f"Sahne {not_ready.order} görseli hazır değil")
     v.music_brief = "Taslak müzik tarifi – Faz 4'te sistem duygu, tempo ve türe göre yazacak."
     touch(v, "hazir" if v.music_approved else "muzik_bekliyor")
     session.add(v)
@@ -271,6 +378,7 @@ def delete_video(video_id: int, session: Session = Depends(get_session)):
     if v.status == "uretiliyor":
         raise HTTPException(409, "Üretilen işi silmeden önce duraklat veya iptal et")
     for s in session.exec(select(Scene).where(Scene.video_id == v.id)):
+        delete_file(s.image_path)
         session.delete(s)
     delete_file(v.music_path)
     session.delete(v)

@@ -1,0 +1,417 @@
+"""Görsel üretimi (Faz 3): tariften karakter adayları ve storyboard sahne görselleri.
+
+Sıra: önce karakter adayları (kullanıcı başında bekliyor), sonra sahne istemleri
+(Gemini, ağ), sonra sahne görselleri (ComfyUI, ekran kartı) tek tek. Ekran kartında
+aynı anda tek iş çalışır; iş kalmayınca modeller VRAM'den boşaltılır.
+"""
+
+import asyncio
+import json
+import logging
+import random
+
+from sqlmodel import Session, select
+
+from app import comfy, comfy_process, gemini, options
+from app.db import UPLOAD_DIR, engine
+from app.files import delete_file, save_bytes
+from app.models import Character, CharacterCandidate, CharacterImage, Scene, Video, Workflow, now
+from app.routers.settings import read_all
+from app.validation import workflow_characters
+
+log = logging.getLogger("videostudio.imaging")
+
+POLL_SECONDS = 1.0
+
+# Kısa tutulur: CLIP'in ilk 77 tokenı en güçlüdür, mekân ve karakter oraya sığmalı.
+STYLE_PREFIX = {
+    "gercekci": "cinematic film still, photorealistic, natural lighting",
+    "3d": "3d animated movie still, pixar style, vibrant colors",
+    "anime": "anime key visual, cel shading, vibrant colors",
+}
+QUALITY_SUFFIX = "highly detailed"
+NEGATIVE = (
+    "lowres, blurry, jpeg artifacts, deformed, disfigured, bad anatomy, extra limbs, extra fingers, "
+    "mutated hands, text, watermark, logo, signature, frame, nsfw"
+)
+# Yalnızca kaliteli modda etkili: Lightning CFG 1.0 ile çalışır ve negatif promptu kullanmaz.
+SCENE_NEGATIVE = (
+    f"{NEGATIVE}, plain background, studio background, grey background, simple background, character sheet, "
+    "duplicate, clone, two heads, stacked, multiple views"
+)
+# (üretim genişliği, yüksekliği, çıktı genişliği, yüksekliği). 768x1344 gibi çok uzun karede IP-Adapter
+# karakteri üst üste kopyalıyor; SDXL'in 832x1216 kovasında üretip ortadan 9:16'ya kırpılır.
+SIZES = {
+    "9:16": (832, 1216, 720, 1280),
+    "16:9": (1216, 832, 1280, 720),
+    "4:5": (896, 1152, 896, 1152),
+    "1:1": (1024, 1024, 1024, 1024),
+}
+CANDIDATE_SIZE = (896, 1152)
+ACTIVE_VIDEO_STATUSES = ("gorsel_uretiliyor", "storyboard_onayi")
+
+PROMPT_SYSTEM = """You write image prompts for SDXL (Stable Diffusion XL). Output English only.
+- characters[].tag: compact appearance tag translated from the Turkish description: age, gender or species, hair, clothing, colors, distinctive features. 8-20 words. No names, no art-style words.
+- scenes[].setting: where and when, 6-15 words, comma-separated: place, time of day, lighting, weather. Use the exact same wording for the same location across scenes so backgrounds stay consistent.
+- scenes[].action: 8-25 words, comma-separated: shot framing (from the camera note), what the subject does, facial expression, mood. Refer to characters only with a short noun ("the girl", "the owl"); never describe their appearance (added automatically).
+- Use the given frame. For vertical frames prefer medium or wide shots; never extreme close-ups (the model duplicates the character).
+- No art-style words (added automatically). Nothing written or printed in the image.
+- scenes[].characters: names of the characters visible in the frame, from the given list. May be empty for landscape shots."""
+
+
+def new_seed() -> int:
+    return random.randint(1, 2**31 - 1)
+
+
+def style_text(style: str | None, custom: str = "") -> str:
+    if style == "ozel":
+        return custom.strip() or "high quality illustration"
+    return STYLE_PREFIX.get(style or "", STYLE_PREFIX["3d"])
+
+
+def compose(style: str, scene_prompt: str, tags: list[str], setting: str = "") -> str:
+    # Mekân ve karakter aksiyondan önce gelir; sonda kalan kısım zayıf etkiler.
+    parts = [style, setting, *tags, scene_prompt, QUALITY_SUFFIX]
+    return ", ".join(p.strip().rstrip(",") for p in parts if p and p.strip())
+
+
+def _gemini(session: Session) -> tuple[str, list[str]]:
+    s = read_all(session)
+    return s["gemini_api_key"], [s["gemini_model"], s["gemini_fallback_model"]]
+
+
+def character_tags(session: Session, characters: list[Character], fresh: dict[str, str]) -> dict[int, str]:
+    """Saklı etiketi kullanır; tarif değiştiyse Gemini'nin yeni yazdığını kaydeder."""
+    tags = {}
+    for c in characters:
+        if c.prompt_en and c.prompt_src == c.description:
+            tags[c.id] = c.prompt_en
+        elif fresh.get(c.name):
+            c.prompt_en, c.prompt_src = fresh[c.name].strip(), c.description
+            session.add(c)
+            tags[c.id] = c.prompt_en
+    return tags
+
+
+def build_scene_prompts(video_id: int) -> None:
+    """Sahnelerin İngilizce görsel istemlerini tek Gemini çağrısıyla yazar."""
+    with Session(engine) as session:
+        video = session.get(Video, video_id)
+        wf = session.get(Workflow, video.workflow_id)
+        chars = workflow_characters(session, wf.id)
+        scenes = session.exec(select(Scene).where(Scene.video_id == video.id).order_by(Scene.order)).all()
+        names = {c.id: c.name for c in chars}
+        key, models = _gemini(session)
+        aspect = options.PLATFORMS.get(wf.platform or "", {}).get("aspect", "9:16")
+        _, _, width, height = SIZES.get(aspect, SIZES["9:16"])
+        payload = {
+            "frame": f"{'vertical' if height > width else 'horizontal' if width > height else 'square'} {aspect}",
+            "characters": [{"name": c.name, "description": c.description} for c in chars],
+            "scenes": [
+                {
+                    "n": s.order,
+                    "setting": s.setting,
+                    "description": s.description,
+                    "emotion": s.emotion,
+                    "camera": s.camera,
+                    "speaker": names.get(s.speaker_character_id, ""),
+                }
+                for s in scenes
+            ],
+        }
+    char_names = [c.name for c in chars] or ["-"]
+    schema = {
+        "type": "object",
+        "properties": {
+            "characters": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string", "enum": char_names}, "tag": {"type": "string"}},
+                    "required": ["name", "tag"],
+                },
+            },
+            "scenes": {
+                "type": "array",
+                "minItems": len(payload["scenes"]),
+                "maxItems": len(payload["scenes"]),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "setting": {"type": "string"},
+                        "action": {"type": "string"},
+                        "characters": {"type": "array", "items": {"type": "string", "enum": char_names}},
+                    },
+                    "required": ["setting", "action", "characters"],
+                },
+            },
+        },
+        "required": ["characters", "scenes"],
+    }
+    data, _ = gemini.generate_json(key, models, PROMPT_SYSTEM, json.dumps(payload, ensure_ascii=False), schema)
+
+    with Session(engine) as session:
+        video = session.get(Video, video_id)
+        if not video or video.status != "gorsel_uretiliyor":
+            return
+        wf = session.get(Workflow, video.workflow_id)
+        chars = workflow_characters(session, wf.id)
+        by_name = {c.name: c for c in chars}
+        fresh = {c.get("name", ""): c.get("tag", "") for c in data.get("characters", [])}
+        tags = character_tags(session, chars, fresh)
+        has_ref = {c.id for c in chars if session.exec(select(CharacterImage).where(CharacterImage.character_id == c.id)).first()}
+        style = style_text(wf.style, wf.custom_style)
+        scenes = session.exec(select(Scene).where(Scene.video_id == video.id).order_by(Scene.order)).all()
+        for scene, item in zip(scenes, data.get("scenes", [])):
+            present = [by_name[n] for n in dict.fromkeys(item.get("characters", [])) if n in by_name]
+            scene.image_prompt = compose(
+                style, item.get("action", ""), [tags[c.id] for c in present if c.id in tags], item.get("setting", "")
+            )
+            scene.ref_character_id = next((c.id for c in present if c.id in has_ref), None)
+            session.add(scene)
+        for scene in scenes[len(data.get("scenes", [])) :]:
+            scene.image_prompt = compose(style, scene.description, [])
+            session.add(scene)
+        session.commit()
+
+
+def character_tag_for(character_id: int) -> str:
+    with Session(engine) as session:
+        c = session.get(Character, character_id)
+        if c.prompt_en and c.prompt_src == c.description:
+            return c.prompt_en
+        key, models = _gemini(session)
+        description = c.description
+    schema = {"type": "object", "properties": {"tag": {"type": "string"}}, "required": ["tag"]}
+    data, _ = gemini.generate_json(
+        key,
+        models,
+        PROMPT_SYSTEM,
+        json.dumps({"characters": [{"name": "X", "description": description}], "scenes": []}, ensure_ascii=False)
+        + "\nReturn only the tag of this one character.",
+        schema,
+    )
+    with Session(engine) as session:
+        c = session.get(Character, character_id)
+        c.prompt_en, c.prompt_src = data["tag"].strip(), description
+        session.add(c)
+        session.commit()
+        return c.prompt_en
+
+
+def _settings() -> tuple[str, bool, float]:
+    with Session(engine) as session:
+        s = read_all(session)
+    try:
+        weight = float(s["ipadapter_weight"])
+    except ValueError:
+        weight = 0.5
+    return s["comfyui_url"].rstrip("/"), s["image_quality"] != "kaliteli", weight
+
+
+def _reference(session: Session, character_id: int | None):
+    if not character_id:
+        return None
+    img = session.exec(select(CharacterImage).where(CharacterImage.character_id == character_id)).first()
+    path = UPLOAD_DIR / img.path if img else None
+    return path if path and path.is_file() else None
+
+
+_ipadapter_ok = False
+
+
+def _use_ipadapter(base: str) -> bool:
+    # Yalnızca olumlu sonuç saklanır; modeller sonradan inerse yeniden denenir.
+    global _ipadapter_ok
+    if not _ipadapter_ok:
+        _ipadapter_ok = comfy_process.model_status()["ipadapter"] and comfy.has_node(base, "IPAdapterAdvanced")
+        if not _ipadapter_ok:
+            log.warning("IP-Adapter yok; sahneler yalnızca tarifle üretilecek")
+    return _ipadapter_ok
+
+
+def render(job: comfy.ImageJob) -> bytes:
+    base = job_base()
+    comfy_process.ensure_running(base)
+    return comfy.generate(base, job, use_ipadapter=_use_ipadapter(base))
+
+
+def job_base() -> str:
+    return _settings()[0]
+
+
+def generate_candidate(candidate_id: int) -> None:
+    with Session(engine) as session:
+        cand = session.get(CharacterCandidate, candidate_id)
+        cand.status = "uretiliyor"
+        session.add(cand)
+        session.commit()
+        character_id, style, seed = cand.character_id, cand.style, cand.seed
+    base, fast, _ = _settings()
+    try:
+        tag = character_tag_for(character_id)
+        width, height = CANDIDATE_SIZE
+        prompt = (
+            f"{style_text(style)}, full body character design of {tag}, standing, neutral pose, "
+            "looking at the camera, plain light grey studio background, centered"
+        )
+        data = render(comfy.ImageJob(prompt, NEGATIVE, width, height, seed, fast))
+        error = ""
+    except (comfy.ComfyError, gemini.GeminiError) as exc:
+        data, error = None, str(exc)
+    with Session(engine) as session:
+        cand = session.get(CharacterCandidate, candidate_id)
+        if not cand:
+            return
+        if data:
+            cand.path = save_bytes(data, f"characters/{character_id}/candidates", f"aday_{seed}")
+            cand.status = "hazir"
+        else:
+            cand.status, cand.error = "hata", error
+        session.add(cand)
+        session.commit()
+
+
+def generate_scene(scene_id: int) -> None:
+    with Session(engine) as session:
+        scene = session.get(Scene, scene_id)
+        video = session.get(Video, scene.video_id)
+        wf = session.get(Workflow, video.workflow_id)
+        aspect = options.PLATFORMS.get(wf.platform or "", {}).get("aspect", "9:16")
+        width, height, out_width, out_height = SIZES.get(aspect, SIZES["9:16"])
+        scene.image_status, scene.image_error = "uretiliyor", ""
+        if not scene.image_seed:
+            scene.image_seed = new_seed()
+        session.add(scene)
+        session.commit()
+        _, fast, weight = _settings()
+        job = comfy.ImageJob(
+            scene.image_prompt or compose(style_text(wf.style, wf.custom_style), scene.description, []),
+            SCENE_NEGATIVE,
+            width,
+            height,
+            scene.image_seed,
+            fast,
+            _reference(session, scene.ref_character_id),
+            weight,
+            out_width,
+            out_height,
+        )
+        video_id = video.id
+    try:
+        data, error, unavailable = render(job), "", False
+    except comfy.ComfyUnavailable as exc:
+        data, error, unavailable = None, str(exc), True
+    except comfy.ComfyError as exc:
+        data, error, unavailable = None, str(exc), False
+
+    with Session(engine) as session:
+        scene = session.get(Scene, scene_id)
+        video = session.get(Video, video_id)
+        if not scene or not video:
+            return
+        if data:
+            delete_file(scene.image_path)
+            scene.image_path = save_bytes(data, f"videos/{video_id}/scenes", f"sahne_{scene.order}_{scene.image_seed}")
+            scene.image_status = "hazir"
+        elif unavailable and video.status == "gorsel_uretiliyor":
+            scene.image_status = "bekliyor"
+            video.status, video.error = "gorsel_hatasi", error
+        else:
+            scene.image_status, scene.image_error = "hata", error
+        session.add(scene)
+        finish_if_done(session, video)
+        session.commit()
+
+
+def finish_if_done(session: Session, video: Video) -> None:
+    if video.status != "gorsel_uretiliyor":
+        return
+    open_scenes = session.exec(
+        select(Scene).where(Scene.video_id == video.id, Scene.image_status.in_(("bekliyor", "uretiliyor")))
+    ).first()
+    if not open_scenes:
+        video.status = "storyboard_onayi"
+        video.updated_at = now()
+        session.add(video)
+
+
+def recover_interrupted() -> None:
+    with Session(engine) as session:
+        for scene in session.exec(select(Scene).where(Scene.image_status == "uretiliyor")):
+            scene.image_status = "bekliyor"
+            session.add(scene)
+        for cand in session.exec(select(CharacterCandidate).where(CharacterCandidate.status == "uretiliyor")):
+            cand.status = "bekliyor"
+            session.add(cand)
+        session.commit()
+
+
+def next_job(session: Session) -> tuple[str, int] | None:
+    cand = session.exec(
+        select(CharacterCandidate).where(CharacterCandidate.status == "bekliyor").order_by(CharacterCandidate.id)
+    ).first()
+    if cand:
+        return "candidate", cand.id
+    need_prompts = session.exec(
+        select(Video)
+        .join(Scene, Scene.video_id == Video.id)
+        .where(Video.status == "gorsel_uretiliyor", Scene.image_prompt == "")
+        .order_by(Video.updated_at)
+    ).first()
+    if need_prompts:
+        return "prompts", need_prompts.id
+    scene = session.exec(
+        select(Scene)
+        .join(Video, Video.id == Scene.video_id)
+        .where(Scene.image_status == "bekliyor", Video.status.in_(ACTIVE_VIDEO_STATUSES))
+        .order_by(Video.updated_at, Scene.order)
+    ).first()
+    if scene:
+        return "scene", scene.id
+    for video in session.exec(select(Video).where(Video.status == "gorsel_uretiliyor")):
+        finish_if_done(session, video)
+    session.commit()
+    return None
+
+
+_gpu_used = False
+
+
+def tick() -> bool:
+    global _gpu_used
+    with Session(engine) as session:
+        job = next_job(session)
+    if job is None:
+        if _gpu_used:
+            comfy.free_memory(job_base())
+            _gpu_used = False
+        return False
+    kind, job_id = job
+    if kind == "candidate":
+        generate_candidate(job_id)
+        _gpu_used = True
+    elif kind == "scene":
+        generate_scene(job_id)
+        _gpu_used = True
+    else:
+        try:
+            build_scene_prompts(job_id)
+        except gemini.GeminiError as exc:
+            with Session(engine) as session:
+                video = session.get(Video, job_id)
+                video.status, video.error = "gorsel_hatasi", f"Görsel istemleri yazılamadı: {exc}"
+                session.add(video)
+                session.commit()
+    return True
+
+
+async def run_forever() -> None:
+    recover_interrupted()
+    while True:
+        worked = False
+        try:
+            worked = await asyncio.to_thread(tick)
+        except Exception:  # döngü asla ölmemeli
+            log.exception("Görsel işi başarısız")
+        await asyncio.sleep(0 if worked else POLL_SECONDS)

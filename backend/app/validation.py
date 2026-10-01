@@ -81,7 +81,7 @@ def video_missing(session: Session, video: Video) -> list[dict]:
     need(
         "storyboard_approved",
         "Storyboard onayı (Onay 2)",
-        video.status not in (*options.STORY_STATUSES, "storyboard_onayi"),
+        video.status not in (*options.STORY_STATUSES, *options.STORYBOARD_STATUSES),
     )
     need("music_approved", "Müzik onayı", video.music_approved and bool(video.music_path))
     return missing

@@ -15,6 +15,7 @@ export default function CharacterForm() {
   const [form, setForm] = useState<Form>(EMPTY);
   const [saved, setSaved] = useState<Character | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [candidateStyle, setCandidateStyle] = useState("3d");
 
   useEffect(() => {
     if (!id) return;
@@ -52,6 +53,22 @@ export default function CharacterForm() {
     }
   };
 
+  const pending = Boolean(saved?.candidates.some((k) => k.status === "bekliyor" || k.status === "uretiliyor"));
+  useEffect(() => {
+    if (!pending || !saved) return;
+    const timer = setInterval(() => {
+      void api.get<Character>(`/api/characters/${saved.id}`).then(setSaved);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [pending, saved?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const generateCandidates = async () => {
+    if (!saved) return;
+    const dirty = (Object.keys(form) as (keyof Form)[]).some((k) => form[k] !== saved[k]);
+    if (dirty && !(await run(() => api.put<Character>(`/api/characters/${saved.id}`, form)))) return;
+    await run(() => api.post<Character>(`/api/characters/${saved.id}/candidates`, { style: candidateStyle, count: 4 }));
+  };
+
   const missing = new Set(saved?.missing ?? []);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -75,14 +92,14 @@ export default function CharacterForm() {
           <Field label="İsim">
             <input className="input" value={form.name} onChange={(e) => set("name", e.target.value)} />
           </Field>
-          <Field label="Oluşturma yolu" hint="Tariften aday üretme Faz 3'te ComfyUI ile gelir.">
+          <Field label="Oluşturma yolu">
             <select
               className="input"
               value={form.creation_method}
               onChange={(e) => set("creation_method", e.target.value as Form["creation_method"])}
             >
               <option value="foto">Gerçek fotoğraf (kendim veya izin veren biri)</option>
-              <option value="tarif">Tariften üretim (Faz 3)</option>
+              <option value="tarif">Tariften üretim (aday görsellerden seç)</option>
             </select>
           </Field>
           <Field
@@ -104,6 +121,69 @@ export default function CharacterForm() {
         </Card>
 
         <div className="flex flex-col gap-6">
+          {form.creation_method === "tarif" && (
+            <Card className="flex flex-col gap-3">
+              <div className="text-sm text-slate-300">Tariften aday üret</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-400"
+                  value={candidateStyle} onChange={(e) => setCandidateStyle(e.target.value)}>
+                  <option value="3d">3D (Pixar tarzı)</option>
+                  <option value="gercekci">Gerçekçi</option>
+                  <option value="anime">Anime / 2D</option>
+                </select>
+                <Button onClick={generateCandidates} disabled={!saved || !form.description.trim() || pending}>
+                  {pending ? "Üretiliyor..." : "4 aday üret"}
+                </Button>
+                {saved && saved.candidates.length > 0 && !pending && (
+                  <Button variant="ghost" onClick={() => void run(() => api.del<Character>(`/api/characters/${saved.id}/candidates`))}>
+                    Adayları temizle
+                  </Button>
+                )}
+              </div>
+              {!saved && <p className="text-xs text-slate-500">Önce kaydet.</p>}
+              {saved && saved.candidates.length > 0 && (
+                <div className="grid grid-cols-4 gap-2">
+                  {saved.candidates.map((k) => (
+                    <div key={k.id} className="flex flex-col gap-1">
+                      <div
+                        className="flex items-center justify-center overflow-hidden rounded-md bg-slate-800 text-xs text-slate-500"
+                        style={{ aspectRatio: "896 / 1152" }}
+                      >
+                        {k.path ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={fileUrl(k.path)} alt="" className="h-full w-full object-cover" />
+                        ) : k.status === "hata" ? (
+                          <span className="px-1 text-center text-rose-400" title={k.error}>
+                            üretilemedi
+                          </span>
+                        ) : k.status === "uretiliyor" ? (
+                          <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-indigo-400" />
+                        ) : (
+                          "sırada"
+                        )}
+                      </div>
+                      {k.status === "hazir" && (
+                        <button
+                          className="rounded border border-slate-700 py-0.5 text-xs hover:bg-slate-800"
+                          onClick={() => void run(() => api.post<Character>(`/api/characters/${saved.id}/candidates/${k.id}/choose`))}
+                        >
+                          Seç
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {saved?.candidates.find((k) => k.status === "hata") && (
+                <p className="text-xs text-rose-400">{saved.candidates.find((k) => k.status === "hata")!.error}</p>
+              )}
+              <p className="text-xs text-slate-500">
+                Sabit tarif İngilizce görünüş etiketine çevrilir ve her sahnede aynı kalır. Seçtiğin aday referans görsel olur; sahnelerde
+                yüz benzerliği bunu kullanır. İlk üretimde motor açılır (1-2 dk).
+              </p>
+            </Card>
+          )}
           <Card className="flex flex-col gap-3">
             <div className={`text-sm ${missing.has("referans görsel") ? "text-rose-400" : "text-slate-300"}`}>
               Referans görseller{missing.has("referans görsel") && " · eksik"}

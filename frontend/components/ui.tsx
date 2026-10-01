@@ -110,6 +110,8 @@ const STATUS_COLORS: Record<string, string> = {
   hikaye_yaziliyor: "bg-indigo-500/20 text-indigo-300",
   hikaye_hatasi: "bg-rose-500/15 text-rose-300",
   hikaye_onayi: "bg-amber-500/15 text-amber-300",
+  gorsel_uretiliyor: "bg-indigo-500/20 text-indigo-300",
+  gorsel_hatasi: "bg-rose-500/15 text-rose-300",
   storyboard_onayi: "bg-amber-500/15 text-amber-300",
   muzik_bekliyor: "bg-amber-500/15 text-amber-300",
   hazir: "bg-sky-500/15 text-sky-300",

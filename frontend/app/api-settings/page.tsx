@@ -1,12 +1,19 @@
 "use client";
 
+import { useState } from "react";
 import SettingsForm, { SecretInput } from "@/components/SettingsForm";
-import { Card, Field, PageHeader } from "@/components/ui";
+import { Button, Card, ErrorText, Field, PageHeader } from "@/components/ui";
+import { api } from "@/lib/api";
+import type { EngineStatus } from "@/lib/types";
+import { useLoad } from "@/lib/useLoad";
 
 // videostudio.md bölüm 8 ile aynı. Lisanslar kurulumdan önce yeniden doğrulanır.
 const MODELS = [
   { job: "Hikaye ve senaryo", model: "Gemini API (ücretsiz kota)", license: "Açık kaynak değil · bilinen istisna", phase: 2 },
-  { job: "Karakter tutarlı görsel", model: "SDXL + isteğe bağlı LoRA", license: "CreativeML OpenRAIL++-M", phase: 3 },
+  { job: "Görsel motoru", model: "ComfyUI (taşınabilir, yerel)", license: "GPL-3.0 · ayrı program", phase: 3 },
+  { job: "Karakter tutarlı görsel", model: "SDXL base 1.0 + isteğe bağlı LoRA", license: "CreativeML OpenRAIL++-M", phase: 3 },
+  { job: "Hızlı görsel (8 adım)", model: "SDXL-Lightning LoRA", license: "CreativeML OpenRAIL++-M", phase: 3 },
+  { job: "Yüz / karakter benzerliği", model: "IP-Adapter Plus SDXL + CLIP ViT-H", license: "Apache 2.0 · MIT", phase: 3 },
   { job: "Seslendirme", model: "Chatterbox Multilingual", license: "Kurulumda doğrulanacak", phase: 4 },
   { job: "Altyazı", model: "faster-whisper", license: "MIT", phase: 4 },
   { job: "Görselden video", model: "LTX-Video (FramePack yedek)", license: "Sürüme göre doğrulanacak", phase: 5 },
@@ -16,10 +23,81 @@ const MODELS = [
   { job: "Bulut video (elle gönderim)", model: "Wan (RunPod üzerinde)", license: "Apache 2.0", phase: 7 },
 ];
 
+function Check({ ok, label }: { ok: boolean | null; label: string }) {
+  return (
+    <span className={ok ? "text-emerald-300" : ok === null ? "text-slate-500" : "text-rose-300"}>
+      {ok ? "✓" : ok === null ? "·" : "✗"} {label}
+    </span>
+  );
+}
+
+function EngineCard() {
+  const { data: engine, setData, reload } = useLoad<EngineStatus>("/api/engine", 5000);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const call = async (path: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setData(await api.post<EngineStatus>(path));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="mb-6 flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-4">
+        <div className="text-sm font-medium">Görsel motoru (ComfyUI)</div>
+        {engine && (
+          <div className="flex gap-2">
+            {!engine.running && (
+              <Button variant="ghost" disabled={busy || !engine.installed} onClick={() => call("/api/engine/start")}>
+                {busy ? "Açılıyor..." : "Şimdi aç"}
+              </Button>
+            )}
+            {engine.running && engine.started_here && (
+              <Button variant="ghost" disabled={busy} onClick={() => call("/api/engine/stop")}>
+                Kapat (VRAM boşalt)
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      {!engine ? (
+        <p className="text-sm text-slate-400">Kontrol ediliyor...</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <Check ok={engine.installed} label="ComfyUI kurulu" />
+            <Check ok={engine.models.sdxl} label="SDXL" />
+            <Check ok={engine.models.lightning} label="Lightning" />
+            <Check ok={engine.models.ipadapter} label="IP-Adapter" />
+            <Check ok={engine.running} label={engine.running ? "çalışıyor" : "kapalı (ilk işte açılır)"} />
+            {engine.running && <Check ok={engine.ipadapter_node} label="IP-Adapter düğümü" />}
+          </div>
+          {!engine.installed && (
+            <p className="text-xs text-slate-500">
+              Kurulum: proje klasöründe <code>.venv\Scripts\python.exe scripts\comfyui_kur.py</code> (yaklaşık 12 GB indirir, kaldığı yerden
+              devam eder).
+            </p>
+          )}
+        </>
+      )}
+      <ErrorText error={error} />
+    </Card>
+  );
+}
+
 export default function ApiSettingsPage() {
   return (
     <>
       <PageHeader title="API / Motor Ayarları" />
+      <EngineCard />
       <SettingsForm>
         {(s) => (
           <>
@@ -39,9 +117,28 @@ export default function ApiSettingsPage() {
                   />
                 </Field>
               </div>
-              <Field label="ComfyUI adresi" hint="Yerel görsel ve video motoru (Faz 3).">
+              <Field label="ComfyUI adresi" hint="Yerel görsel ve video motoru. Uygulama gerektiğinde kendisi açar.">
                 <input className="input" value={s.values.comfyui_url ?? ""} onChange={(e) => s.set("comfyui_url", e.target.value)} />
               </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="Görsel kalitesi" hint="Hızlı: 8 adım, laptopta görsel başı ~10-20 sn. Kaliteli: 28 adım, ~1 dk.">
+                  <select className="input" value={s.values.image_quality ?? "hizli"} onChange={(e) => s.set("image_quality", e.target.value)}>
+                    <option value="hizli">Hızlı (SDXL-Lightning)</option>
+                    <option value="kaliteli">Kaliteli (SDXL 28 adım)</option>
+                  </select>
+                </Field>
+                <Field label="Karakter benzerliği gücü" hint="0.3 serbest · 0.5 dengeli · 0.8 referansa çok yakın (poz kısıtlanır).">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={s.values.ipadapter_weight ?? "0.5"}
+                    onChange={(e) => s.set("ipadapter_weight", e.target.value)}
+                  />
+                </Field>
+              </div>
               <Field label="RunPod API anahtarı" hint="Yalnızca elle 'Buluta gönder' dediğin işlerde kullanılır (Faz 7).">
                 <SecretInput s={s} name="runpod_api_key" />
               </Field>

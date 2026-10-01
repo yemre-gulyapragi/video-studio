@@ -1,12 +1,14 @@
+import shutil
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from app.db import get_session
+from app import imaging
+from app.db import UPLOAD_DIR, get_session
 from app.files import AUDIO_TYPES, IMAGE_TYPES, delete_file, save_upload
-from app.models import Character, CharacterImage, Workflow, WorkflowCharacter
+from app.models import Character, CharacterCandidate, CharacterImage, Workflow, WorkflowCharacter
 from app.validation import character_missing
 
 router = APIRouter(prefix="/api/characters", tags=["karakterler"])
@@ -24,9 +26,16 @@ def serialize(session: Session, c: Character) -> dict:
     workflow_ids = session.exec(
         select(WorkflowCharacter.workflow_id).where(WorkflowCharacter.character_id == c.id)
     ).all()
+    candidates = session.exec(
+        select(CharacterCandidate).where(CharacterCandidate.character_id == c.id).order_by(CharacterCandidate.id)
+    ).all()
     return {
         **c.model_dump(),
         "images": [{"id": i.id, "path": i.path} for i in images],
+        "candidates": [
+            {"id": k.id, "style": k.style, "seed": k.seed, "path": k.path, "status": k.status, "error": k.error}
+            for k in candidates
+        ],
         "workflow_ids": list(workflow_ids),
         "missing": character_missing(session, c),
     }
@@ -76,6 +85,7 @@ def delete_character(character_id: int, session: Session = Depends(get_session))
     for img in session.exec(select(CharacterImage).where(CharacterImage.character_id == c.id)):
         delete_file(img.path)
         session.delete(img)
+    clear_candidates(session, c.id)
     for link in session.exec(select(WorkflowCharacter).where(WorkflowCharacter.character_id == c.id)):
         session.delete(link)
     for wf in session.exec(select(Workflow).where(Workflow.narrator_character_id == c.id)):
@@ -108,6 +118,54 @@ def delete_image(character_id: int, image_id: int, session: Session = Depends(ge
         raise HTTPException(404, "Görsel bulunamadı")
     delete_file(img.path)
     session.delete(img)
+    session.commit()
+    return serialize(session, c)
+
+
+class CandidatesIn(BaseModel):
+    style: str = "3d"
+    count: int = 4
+
+
+@router.post("/{character_id}/candidates")
+def create_candidates(character_id: int, data: CandidatesIn, session: Session = Depends(get_session)):
+    c = get_or_404(session, character_id)
+    if not c.description.strip():
+        raise HTTPException(400, "Aday üretmek için önce sabit tarifi yaz ve kaydet")
+    if data.style not in ("gercekci", "3d", "anime"):
+        raise HTTPException(400, "Tarz gerçekçi, 3d veya anime olmalı")
+    for _ in range(max(1, min(data.count, 8))):
+        session.add(CharacterCandidate(character_id=c.id, style=data.style, seed=imaging.new_seed()))
+    session.commit()
+    return serialize(session, c)
+
+
+@router.post("/{character_id}/candidates/{candidate_id}/choose")
+def choose_candidate(character_id: int, candidate_id: int, session: Session = Depends(get_session)):
+    c = get_or_404(session, character_id)
+    cand = session.get(CharacterCandidate, candidate_id)
+    if not cand or cand.character_id != c.id or cand.status != "hazir" or not cand.path:
+        raise HTTPException(404, "Hazır aday bulunamadı")
+    source = UPLOAD_DIR / cand.path
+    target = source.parent.parent / source.name
+    shutil.copyfile(source, target)
+    session.add(CharacterImage(character_id=c.id, path=target.relative_to(UPLOAD_DIR).as_posix()))
+    session.commit()
+    return serialize(session, c)
+
+
+def clear_candidates(session: Session, character_id: int, keep_running: bool = False) -> None:
+    for cand in session.exec(select(CharacterCandidate).where(CharacterCandidate.character_id == character_id)):
+        if keep_running and cand.status == "uretiliyor":
+            continue
+        delete_file(cand.path)
+        session.delete(cand)
+
+
+@router.delete("/{character_id}/candidates")
+def delete_candidates(character_id: int, session: Session = Depends(get_session)):
+    c = get_or_404(session, character_id)
+    clear_candidates(session, c.id, keep_running=True)
     session.commit()
     return serialize(session, c)
 

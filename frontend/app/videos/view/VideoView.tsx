@@ -7,12 +7,14 @@ import { api, fileUrl, formatMinutes, getOptions } from "@/lib/api";
 import { desktop, useHasDesktop } from "@/lib/desktop";
 import type { Options, Video, Workflow } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
+import StoryboardStep from "./StoryboardStep";
 import StoryStep from "./StoryStep";
 
 const ORDER = ["hikaye_onayi", "storyboard_onayi", "muzik_bekliyor", "hazir", "kuyrukta", "uretiliyor", "tamamlandi"];
 const STORY = new Set(["hikaye_yaziliyor", "hikaye_hatasi", "hikaye_onayi"]);
+const STORYBOARD = new Set(["gorsel_uretiliyor", "gorsel_hatasi", "storyboard_onayi"]);
 const PRODUCING = new Set(["kuyrukta", "uretiliyor"]);
-const LIVE = new Set([...PRODUCING, "hikaye_yaziliyor"]);
+const LIVE = new Set([...PRODUCING, "hikaye_yaziliyor", "gorsel_uretiliyor"]);
 
 function Step({ n, title, state, children }: { n: number; title: string; state: "done" | "active" | "later"; children?: ReactNode }) {
   const ring = { done: "bg-emerald-600", active: "bg-indigo-500", later: "bg-slate-700" }[state];
@@ -43,7 +45,11 @@ export default function VideoView() {
     void getOptions().then(setOptions);
   }, []);
 
-  const live = Boolean(video && LIVE.has(video.status));
+  const live = Boolean(
+    video &&
+      (LIVE.has(video.status) ||
+        (video.status === "storyboard_onayi" && video.scenes?.some((s) => ["bekliyor", "uretiliyor"].includes(s.image_status)))),
+  );
   if (live !== polling) setPolling(live);
 
   if (!id) return <p className="text-sm text-slate-400">Video seçilmedi.</p>;
@@ -59,7 +65,9 @@ export default function VideoView() {
     }
   };
 
-  const idx = ORDER.indexOf(STORY.has(video.status) ? "hikaye_onayi" : video.status);
+  const idx = ORDER.indexOf(
+    STORY.has(video.status) ? "hikaye_onayi" : STORYBOARD.has(video.status) ? "storyboard_onayi" : video.status,
+  );
   const stateOf = (status: string): "done" | "active" | "later" => {
     const s = ORDER.indexOf(status);
     if (idx < 0) return s <= ORDER.indexOf("uretiliyor") ? "done" : "later";
@@ -88,28 +96,7 @@ export default function VideoView() {
         </Step>
 
         <Step n={2} title="Storyboard onayı (Onay 2)" state={stateOf("storyboard_onayi")}>
-          <div className="mb-3 grid grid-cols-4 gap-3">
-            {scenes.map((s) => (
-              <div key={s.id} className="flex flex-col gap-2 rounded-md border border-slate-800 p-2">
-                <div
-                  className="flex items-center justify-center rounded bg-slate-800 text-xs text-slate-500"
-                  style={{ aspectRatio: sceneAspect }}
-                >
-                  görsel Faz 3
-                </div>
-                <div className="flex items-center justify-between gap-2 text-xs whitespace-nowrap">
-                  <span>Sahne {s.order}</span>
-                  <span className={s.kind === "video" ? "text-indigo-300" : "text-slate-400"}>
-                    {s.kind === "video" ? "video" : "kamera hareketi"}
-                  </span>
-                </div>
-                {s.description && <p className="line-clamp-3 text-xs text-slate-500">{s.description}</p>}
-              </div>
-            ))}
-          </div>
-          {video.status === "storyboard_onayi" && (
-            <Button onClick={() => act(() => api.post(`/api/videos/${video.id}/approve-storyboard`))}>Storyboard&apos;u onayla</Button>
-          )}
+          <StoryboardStep video={video} wf={wf} aspect={sceneAspect} act={act} />
         </Step>
 
         <Step n={3} title="Müzik" state={stateOf("muzik_bekliyor")}>
@@ -191,7 +178,7 @@ export default function VideoView() {
             )}
           </div>
           {video.error && <p className="mt-2 text-sm text-rose-400">{video.error}</p>}
-          <p className="mt-2 text-xs text-slate-500">Üretim hâlâ sahte: sahneler sırayla tamamlanır, video dosyası çıkmaz (gerçek görsel Faz 3, ses ve video Faz 4-5).</p>
+          <p className="mt-2 text-xs text-slate-500">Üretim hâlâ sahte: sahneler sırayla tamamlanır, video dosyası çıkmaz (ses ve video Faz 4-5).</p>
         </Step>
 
         {video.status === "tamamlandi" && (

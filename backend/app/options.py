@@ -58,6 +58,8 @@ VIDEO_STATUSES = {
     "hikaye_yaziliyor": "Hikaye yazılıyor",
     "hikaye_hatasi": "Hikaye yazılamadı",
     "hikaye_onayi": "Hikaye onayı bekliyor",
+    "gorsel_uretiliyor": "Görseller üretiliyor",
+    "gorsel_hatasi": "Görseller üretilemedi",
     "storyboard_onayi": "Storyboard onayı bekliyor",
     "muzik_bekliyor": "Müzik bekliyor",
     "hazir": "Kontrol ekranında",
@@ -73,6 +75,8 @@ SECONDS_PER_SCENE = 7
 
 # Hikaye aşaması (Onay 1 dahil). Bu durumlarda sahneler düzenlenebilir veya yeniden yazılır.
 STORY_STATUSES = ("hikaye_yaziliyor", "hikaye_hatasi", "hikaye_onayi")
+# Storyboard aşaması (Onay 2 dahil).
+STORYBOARD_STATUSES = ("gorsel_uretiliyor", "gorsel_hatasi", "storyboard_onayi")
 
 NARRATOR_LABEL = "Anlatıcı"
 NO_SPEAKER_LABEL = "Konuşma yok"

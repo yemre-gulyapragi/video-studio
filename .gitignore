@@ -2,6 +2,7 @@
 __pycache__/
 .pytest_cache/
 data/
+engines/
 node_modules/
 frontend/.next/
 frontend/out/

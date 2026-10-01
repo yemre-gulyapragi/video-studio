@@ -1,0 +1,12 @@
+---
+description: Video Studio'da kullanıcıyla çalışma tarzı (onay sorma, kendin karar ver)
+alwaysApply: true
+---
+
+# Çalışma tarzı
+
+- Kullanıcı her şeye önceden onay verdi. "Çalıştırayım mı?", "Onaylıyor musun?", "Devam edeyim mi?" diye sorma; komutları çalıştır, dosyaları yaz, paketleri ve modelleri indir.
+- Belirsiz teknik kararlarda makul varsayılanı seç, yap ve sonunda kısaca neyi neden seçtiğini söyle. Soru yalnızca gerçekten kullanıcıya ait bir karar varsa (para harcama, veri silme, lisansı ticari kullanıma kapalı bir modeli seçme) sorulur.
+- Kurallar değişmez: yalnızca ücretsiz, açık kaynak, ticari kullanıma açık modeller (istisna: Gemini ücretsiz kotası). Bulut yalnızca kullanıcı bir işte "Buluta gönder" deyince çalışır.
+- Fazlar tek tek yapılır. Bir faz bitince test et, git'e kaydet, Türkçe kısa bir özet ver ve kullanıcı "sonraki faza geç" diyene kadar sonraki faza başlama.
+- Kullanıcıyla Türkçe konuş.

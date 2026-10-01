@@ -1,0 +1,200 @@
+"""ComfyUI HTTP istemcisi ve SDXL iş akışı (API biçimi)."""
+
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+import httpx
+
+CHECKPOINT = "sd_xl_base_1.0.safetensors"
+LIGHTNING_LORA = "sdxl_lightning_8step_lora.safetensors"
+IPADAPTER_MODEL = "ip-adapter-plus_sdxl_vit-h.safetensors"
+CLIP_VISION = "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+CLIENT_ID = f"videostudio-{uuid.uuid4().hex[:8]}"
+
+
+class ComfyError(Exception):
+    """ComfyUI işi çalıştırdı ama hata verdi (ör. bellek yetmedi)."""
+
+
+class ComfyUnavailable(ComfyError):
+    """ComfyUI'a hiç ulaşılamadı."""
+
+
+@dataclass
+class ImageJob:
+    prompt: str
+    negative: str
+    width: int
+    height: int
+    seed: int
+    fast: bool = True  # SDXL-Lightning 8 adım
+    reference: Optional[Path] = None  # IP-Adapter için karakter referansı
+    reference_weight: float = 0.5
+    out_width: Optional[int] = None  # verilirse ortadan kırpıp bu boyuta getirir
+    out_height: Optional[int] = None
+
+
+def _request(method: str, url: str, **kwargs) -> httpx.Response:
+    try:
+        return httpx.request(method, url, timeout=kwargs.pop("timeout", 30), **kwargs)
+    except httpx.HTTPError as exc:
+        raise ComfyUnavailable(f"ComfyUI'a ulaşılamadı ({url.split('/')[2]}): {exc}") from exc
+
+
+def is_up(base: str) -> bool:
+    try:
+        return httpx.get(f"{base}/system_stats", timeout=2).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def has_node(base: str, node: str) -> bool:
+    r = _request("GET", f"{base}/object_info/{node}")
+    return r.status_code == 200 and node in r.json()
+
+
+def upload_image(base: str, path: Path) -> str:
+    with open(path, "rb") as f:
+        r = _request(
+            "POST",
+            f"{base}/upload/image",
+            files={"image": (path.name, f, "image/png")},
+            data={"overwrite": "true"},
+        )
+    if r.status_code != 200:
+        raise ComfyError(f"Referans görsel yüklenemedi: {r.text[:200]}")
+    return r.json()["name"]
+
+
+def build_workflow(job: ImageJob, reference_name: Optional[str]) -> dict:
+    wf: dict = {
+        "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": CHECKPOINT}},
+    }
+    model, clip = ["ckpt", 0], ["ckpt", 1]
+    if job.fast:
+        wf["lora"] = {
+            "class_type": "LoraLoader",
+            "inputs": {"model": model, "clip": clip, "lora_name": LIGHTNING_LORA, "strength_model": 1.0, "strength_clip": 1.0},
+        }
+        model, clip = ["lora", 0], ["lora", 1]
+    if reference_name:
+        wf["ipa_model"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": IPADAPTER_MODEL}}
+        wf["clip_vision"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": CLIP_VISION}}
+        wf["ref"] = {"class_type": "LoadImage", "inputs": {"image": reference_name}}
+        wf["ipa"] = {
+            "class_type": "IPAdapterAdvanced",
+            "inputs": {
+                "model": model,
+                "ipadapter": ["ipa_model", 0],
+                "image": ["ref", 0],
+                "clip_vision": ["clip_vision", 0],
+                "weight": job.reference_weight,
+                # "linear" referansın gri fonunu ve pozunu da kopyalıyor; "weak input" yalnızca karakteri taşıyor.
+                "weight_type": "weak input",
+                "combine_embeds": "concat",
+                "start_at": 0.0,
+                "end_at": 1.0,
+                "embeds_scaling": "V only",
+            },
+        }
+        model = ["ipa", 0]
+    sampler = (
+        {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "sgm_uniform"}
+        if job.fast
+        else {"steps": 28, "cfg": 6.0, "sampler_name": "dpmpp_2m", "scheduler": "karras"}
+    )
+    wf.update(
+        {
+            "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": job.prompt, "clip": clip}},
+            "neg": {"class_type": "CLIPTextEncode", "inputs": {"text": job.negative, "clip": clip}},
+            "latent": {
+                "class_type": "EmptyLatentImage",
+                "inputs": {"width": job.width, "height": job.height, "batch_size": 1},
+            },
+            "sample": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "model": model,
+                    "positive": ["pos", 0],
+                    "negative": ["neg", 0],
+                    "latent_image": ["latent", 0],
+                    "seed": job.seed,
+                    "denoise": 1.0,
+                    **sampler,
+                },
+            },
+            "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["ckpt", 2]}},
+        }
+    )
+    image = ["decode", 0]
+    if job.out_width and job.out_height and (job.out_width, job.out_height) != (job.width, job.height):
+        wf["fit"] = {
+            "class_type": "ImageScale",
+            "inputs": {"image": image, "upscale_method": "lanczos", "width": job.out_width, "height": job.out_height, "crop": "center"},
+        }
+        image = ["fit", 0]
+    # PreviewImage geçici klasöre yazar; kalıcı kopyayı uygulama kendi klasörüne alır.
+    wf["save"] = {"class_type": "PreviewImage", "inputs": {"images": image}}
+    return wf
+
+
+def _execution_error(entry: dict) -> str:
+    for kind, data in entry.get("status", {}).get("messages", []):
+        if kind == "execution_error":
+            return f"{data.get('node_type', '?')}: {data.get('exception_message', '').strip()}"
+    return "bilinmeyen hata"
+
+
+def generate(base: str, job: ImageJob, use_ipadapter: bool, timeout: float = 600) -> bytes:
+    """Görseli üretir ve PNG baytlarını döndürür."""
+    reference_name = upload_image(base, job.reference) if (job.reference and use_ipadapter) else None
+    r = _request(
+        "POST",
+        f"{base}/prompt",
+        json={"prompt": build_workflow(job, reference_name), "client_id": CLIENT_ID},
+    )
+    if r.status_code != 200:
+        body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        detail = body.get("error", {}).get("message") or r.text[:300]
+        nodes = "; ".join(
+            f"{n}: {e['message']}" for n, v in body.get("node_errors", {}).items() for e in v.get("errors", [])
+        )
+        raise ComfyError(f"ComfyUI işi reddetti: {detail} {nodes}".strip())
+    prompt_id = r.json()["prompt_id"]
+
+    end = time.time() + timeout
+    while time.time() < end:
+        time.sleep(1)
+        history = _request("GET", f"{base}/history/{prompt_id}").json()
+        entry = history.get(prompt_id)
+        if not entry:
+            continue
+        if entry.get("status", {}).get("status_str") == "error":
+            raise ComfyError(_execution_error(entry))
+        images = entry.get("outputs", {}).get("save", {}).get("images", [])
+        if not images and entry.get("status", {}).get("completed"):
+            raise ComfyError("ComfyUI görsel döndürmedi")
+        if images:
+            img = images[0]
+            view = _request(
+                "GET",
+                f"{base}/view",
+                params={"filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")},
+                timeout=60,
+            )
+            if view.status_code != 200:
+                raise ComfyError("Üretilen görsel indirilemedi")
+            return view.content
+    _request("POST", f"{base}/interrupt")
+    raise ComfyError(f"Görsel {int(timeout)} saniyede bitmedi")
+
+
+def free_memory(base: str) -> None:
+    """Modelleri ekran kartından boşaltır; iş bitince oyun vb. için VRAM'i geri verir."""
+    try:
+        httpx.post(f"{base}/free", json={"unload_models": True, "free_memory": True}, timeout=10)
+    except httpx.HTTPError:
+        pass

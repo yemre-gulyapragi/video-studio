@@ -13,6 +13,7 @@ export default function DashboardPage() {
   const stats = [
     { label: "Onay bekleyen", value: summary?.waiting_approval ?? 0 },
     { label: "Hikayesi yazılan", value: summary?.writing ?? 0 },
+    { label: "Görselleri çizilen", value: summary?.drawing ?? 0 },
     { label: "Kuyrukta / üretimde", value: summary?.in_queue ?? 0 },
     { label: "Duraklatılan", value: summary?.paused ?? 0 },
     { label: "Tamamlanan", value: summary?.done ?? 0 },
@@ -26,7 +27,7 @@ export default function DashboardPage() {
         <LinkButton href="/workflows/edit/">Yeni workflow</LinkButton>
       </PageHeader>
 
-      <div className="mb-8 grid grid-cols-3 gap-4 xl:grid-cols-6">
+      <div className="mb-8 grid grid-cols-4 gap-4 xl:grid-cols-7">
         {stats.map((s) => (
           <Card key={s.label}>
             <div className="text-xs text-slate-400">{s.label}</div>

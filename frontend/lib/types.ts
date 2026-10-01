@@ -46,9 +46,31 @@ export type Character = {
   creation_method: "foto" | "tarif";
   voice_path: string | null;
   lora_path: string | null;
+  prompt_en: string;
   images: { id: number; path: string }[];
+  candidates: Candidate[];
   workflow_ids: number[];
   missing: string[];
+};
+
+export type ImageStatus = "yok" | "bekliyor" | "uretiliyor" | "hazir" | "hata";
+
+export type Candidate = {
+  id: number;
+  style: string;
+  seed: number;
+  path: string | null;
+  status: ImageStatus;
+  error: string;
+};
+
+export type EngineStatus = {
+  installed: boolean;
+  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean };
+  running: boolean;
+  started_here: boolean;
+  ipadapter_node: boolean | null;
+  url: string;
 };
 
 export type SceneFields = {
@@ -67,6 +89,12 @@ export type Scene = SceneFields & {
   order: number;
   speaker_name: string;
   status: "bekliyor" | "tamamlandi";
+  image_prompt: string;
+  image_seed: number;
+  image_status: ImageStatus;
+  image_error: string;
+  image_path: string | null;
+  ref_character_id: number | null;
 };
 
 export type Video = {
@@ -102,6 +130,7 @@ export type Dashboard = {
   status_counts: Record<string, number>;
   waiting_approval: number;
   writing: number;
+  drawing: number;
   in_queue: number;
   paused: number;
   done: number;

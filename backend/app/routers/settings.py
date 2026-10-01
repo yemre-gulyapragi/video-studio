@@ -14,6 +14,8 @@ DEFAULTS = {
     "gemini_model": "gemini-flash-latest",
     "gemini_fallback_model": "gemini-flash-lite-latest",
     "comfyui_url": "http://127.0.0.1:8188",
+    "image_quality": "hizli",  # hizli (SDXL-Lightning 8 adım) | kaliteli (28 adım)
+    "ipadapter_weight": "0.5",
     "runpod_api_key": "",
     "telegram_bot_token": "",
     "telegram_chat_id": "",

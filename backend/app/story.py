@@ -16,6 +16,7 @@ from sqlmodel import Session, select
 
 from app import gemini, options
 from app.db import engine
+from app.files import delete_file
 from app.models import Character, Scene, Video, Workflow, now
 from app.routers.settings import read_all
 from app.validation import workflow_characters
@@ -244,6 +245,7 @@ def render_script(session: Session, video: Video) -> str:
 def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[dict], by_name: bool) -> None:
     """Sahneleri baştan yazar. by_name: speaker alanı ad mı (Gemini) yoksa karakter id mi (arayüz)."""
     for old in session.exec(select(Scene).where(Scene.video_id == video.id)):
+        delete_file(old.image_path)
         session.delete(old)
     session.flush()
     mapping = speaker_options(session, wf)

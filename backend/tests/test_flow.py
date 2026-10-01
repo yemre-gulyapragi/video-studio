@@ -6,8 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
-from app import gemini, story, worker
-from app.db import engine, init_db
+from app import comfy, gemini, imaging, story, worker
+from app.db import UPLOAD_DIR, engine, init_db
 from app.main import app
 
 init_db()
@@ -24,7 +24,18 @@ def fake_gemini(monkeypatch):
 
     def fake(api_key, models, system, prompt, schema, timeout=180):
         calls.append({"system": system, "prompt": prompt, "schema": schema})
+        if "tag" in schema["properties"]:
+            return {"tag": "small girl, short hair"}, "fake-model"
         scene = schema["properties"]["scenes"]
+        if "speaker" not in scene["items"]["properties"]:
+            names = schema["properties"]["characters"]["items"]["properties"]["name"]["enum"]
+            return {
+                "characters": [{"name": n, "tag": f"tag of {n}"} for n in names],
+                "scenes": [
+                    {"setting": "pine forest at night", "action": f"wide shot, scene {i}", "characters": names if i == 0 else []}
+                    for i in range(scene["minItems"])
+                ],
+            }, "fake-model"
         speakers = scene["items"]["properties"]["speaker"]["enum"]
         kinds = scene["items"]["properties"]["kind"]["enum"]
         scenes = [
@@ -45,9 +56,32 @@ def fake_gemini(monkeypatch):
     return calls
 
 
+@pytest.fixture(autouse=True)
+def fake_comfy(monkeypatch):
+    """Testler gerçek ComfyUI'ı asla açmaz. renders: üretilen işler; fail ile hata verdirilir."""
+    state = {"renders": [], "fail": None}
+
+    def render(job):
+        if state["fail"]:
+            raise state["fail"]
+        state["renders"].append(job)
+        return PNG + str(len(state["renders"])).encode()
+
+    monkeypatch.setattr(imaging, "render", render)
+    monkeypatch.setattr(comfy, "free_memory", lambda base: None)
+    return state
+
+
 def write_stories() -> None:
     while story.tick():
         pass
+
+
+def make_images() -> None:
+    for _ in range(50):
+        if not imaging.tick():
+            return
+    raise AssertionError("görsel kuyruğu bitmedi")
 
 
 def make_character(name: str = "Ada") -> dict:
@@ -86,6 +120,7 @@ def ready_video(wf_id: int, topic: str) -> int:
     vid = client.post("/api/videos", json={"workflow_id": wf_id, "topic": topic, "story_mode": "ai"}).json()["id"]
     write_stories()
     client.post(f"/api/videos/{vid}/approve-story")
+    make_images()
     client.post(f"/api/videos/{vid}/approve-storyboard")
     client.post(f"/api/videos/{vid}/music", files={"file": ("m.wav", WAV, "audio/wav")})
     return vid
@@ -107,7 +142,7 @@ def test_character_without_voice_does_not_count():
     assert c["missing"] == ["ses"]
 
 
-def test_full_flow(tmp_path: Path, fake_gemini):
+def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy):
     character = make_character()
     assert character["missing"] == []
     wf = complete_workflow(character["id"], str(tmp_path))
@@ -151,8 +186,40 @@ def test_full_flow(tmp_path: Path, fake_gemini):
     assert 'Ada: "Hello!"' in edited["script"]
 
     v = client.post(f"/api/videos/{video['id']}/approve-story").json()
+    assert v["status"] == "gorsel_uretiliyor"
+    assert len(v["scenes"]) == 2 and all(s["image_status"] == "bekliyor" for s in v["scenes"])
+    assert "storyboard_approved" in {m["field"] for m in v["missing"]}
+    assert client.post(f"/api/videos/{video['id']}/approve-storyboard").status_code == 409
+
+    make_images()
+    v = client.get(f"/api/videos/{video['id']}").json()
     assert v["status"] == "storyboard_onayi"
-    assert len(v["scenes"]) == 2
+    assert all(s["image_status"] == "hazir" and s["image_path"] for s in v["scenes"])
+    first, second = v["scenes"]
+    assert first["image_prompt"].startswith("3d animated movie still, pixar style, vibrant colors, pine forest at night, tag of Ada")
+    assert "vertical 9:16" in fake_gemini[-1]["prompt"]
+    assert first["ref_character_id"] == character["id"] and second["ref_character_id"] is None
+    job = fake_comfy["renders"][0]
+    assert job.reference is not None
+    assert (job.width, job.height, job.out_width, job.out_height) == (832, 1216, 720, 1280)
+    assert comfy.build_workflow(job, "ref.png")["fit"]["inputs"]["crop"] == "center"
+    assert client.get(f"/files/{first['image_path']}").status_code == 200
+
+    old_path = second["image_path"]
+    v = client.post(
+        f"/api/videos/{video['id']}/scenes/{second['id']}/regenerate", json={"image_prompt": "new prompt"}
+    ).json()
+    regenerated = v["scenes"][1]
+    assert regenerated["image_status"] == "bekliyor" and regenerated["image_seed"] != second["image_seed"]
+    assert client.post(f"/api/videos/{video['id']}/approve-storyboard").status_code == 409
+    make_images()
+    regenerated = client.get(f"/api/videos/{video['id']}").json()["scenes"][1]
+    assert regenerated["image_status"] == "hazir" and regenerated["image_path"] != old_path
+    assert fake_comfy["renders"][-1].prompt == "new prompt"
+    assert not (UPLOAD_DIR / old_path).exists()
+
+    v = client.put(f"/api/videos/{video['id']}/scenes/{second['id']}", json={"kind": "video"}).json()
+    assert v["scenes"][1]["kind"] == "video"
 
     v = client.post(f"/api/videos/{video['id']}/approve-storyboard").json()
     assert v["status"] == "muzik_bekliyor"
@@ -321,6 +388,78 @@ def test_database_file_is_not_served():
     assert (Path(os.environ["VS_DATA_DIR"]) / db_name).is_file()
     assert client.get(f"/files/{db_name}").status_code == 404
     assert client.get(f"/files/../{db_name}").status_code == 404
+
+
+def test_comfy_down_marks_video_and_retry_continues(tmp_path: Path, fake_gemini, fake_comfy):
+    character = make_character("Defne")
+    wf = complete_workflow(character["id"], str(tmp_path), platform="youtube")
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Göl", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    client.post(f"/api/videos/{vid}/approve-story")
+
+    fake_comfy["fail"] = comfy.ComfyUnavailable("ComfyUI kurulu değil")
+    make_images()
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "gorsel_hatasi" and "kurulu değil" in v["error"]
+    assert all(s["image_status"] == "bekliyor" for s in v["scenes"])
+
+    fake_comfy["fail"] = None
+    assert client.post(f"/api/videos/{vid}/retry-images").json()["status"] == "gorsel_uretiliyor"
+    make_images()
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "storyboard_onayi"
+    assert (fake_comfy["renders"][-1].out_width, fake_comfy["renders"][-1].out_height) == (1280, 720)
+
+    # Tek sahnede ComfyUI hatası yalnızca o sahneyi işaretler.
+    scene = v["scenes"][0]
+    client.post(f"/api/videos/{vid}/scenes/{scene['id']}/regenerate", json={})
+    fake_comfy["fail"] = comfy.ComfyError("yetersiz bellek")
+    make_images()
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "storyboard_onayi"
+    assert v["scenes"][0]["image_status"] == "hata" and "bellek" in v["scenes"][0]["image_error"]
+    assert client.post(f"/api/videos/{vid}/approve-storyboard").status_code == 409
+
+    back = client.post(f"/api/videos/{vid}/back-to-story").json()
+    assert back["status"] == "hikaye_onayi"
+
+
+def test_prompt_failure_marks_video(tmp_path: Path, monkeypatch, fake_gemini):
+    character = make_character("Rüzgar")
+    wf = complete_workflow(character["id"], str(tmp_path))
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Uçurtma", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    client.post(f"/api/videos/{vid}/approve-story")
+    monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: (_ for _ in ()).throw(gemini.GeminiError("429")))
+    make_images()
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "gorsel_hatasi" and "istemleri" in v["error"]
+
+
+def test_character_candidates_from_description(fake_gemini, fake_comfy):
+    c = client.post("/api/characters", json={"name": "Tarif", "creation_method": "tarif"}).json()
+    assert client.post(f"/api/characters/{c['id']}/candidates", json={"style": "anime"}).status_code == 400
+    client.put(
+        f"/api/characters/{c['id']}",
+        json={"name": "Tarif", "description": "kıvırcık saçlı kız", "creation_method": "tarif"},
+    )
+    c = client.post(f"/api/characters/{c['id']}/candidates", json={"style": "anime", "count": 2}).json()
+    assert [k["status"] for k in c["candidates"]] == ["bekliyor", "bekliyor"]
+
+    make_images()
+    c = client.get(f"/api/characters/{c['id']}").json()
+    assert all(k["status"] == "hazir" and k["path"] for k in c["candidates"])
+    assert c["prompt_en"] == "small girl, short hair" and c["prompt_src"] == "kıvırcık saçlı kız"
+    assert fake_comfy["renders"][-1].prompt.startswith("anime key visual")
+    assert "small girl, short hair" in fake_comfy["renders"][-1].prompt
+
+    chosen = client.post(f"/api/characters/{c['id']}/candidates/{c['candidates'][0]['id']}/choose").json()
+    assert len(chosen["images"]) == 1 and chosen["missing"] == ["ses"]
+    assert client.get(f"/files/{chosen['images'][0]['path']}").status_code == 200
+
+    cleared = client.delete(f"/api/characters/{c['id']}/candidates").json()
+    assert cleared["candidates"] == [] and len(cleared["images"]) == 1
+    assert client.get(f"/files/{chosen['images'][0]['path']}").status_code == 200
 
 
 def test_slug_handles_turkish_letters():
