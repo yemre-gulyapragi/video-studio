@@ -17,12 +17,15 @@ export default function ProductionStep({
 }) {
   const scenes = video.scenes ?? [];
   const lines = scenes.filter((s) => s.line.trim());
+  const talking = lines.filter((s) => s.speaker_character_id);
   const counts: Record<string, [number, number]> = {
     ses: [lines.filter((s) => s.audio_path).length, lines.length],
     altyazi: [lines.filter((s) => s.words_json).length, lines.length],
     klip: [scenes.filter((s) => s.status === "tamamlandi").length, scenes.length],
+    dudak: [talking.filter((s) => s.lip_status === "tamam" || s.lip_status === "atlandi").length, talking.length],
     birlestirme: [video.status === "tamamlandi" ? 1 : 0, 1],
   };
+  const skipped = scenes.filter((s) => s.lip_status === "atlandi");
   const stages = options.production_stages.map((o) => o.value);
   const current = stages.indexOf(video.stage);
   const done = video.status === "tamamlandi";
@@ -33,7 +36,7 @@ export default function ProductionStep({
         <Progress value={video.progress} />
         <span className="w-12 text-right text-sm">{Math.round(video.progress * 100)}%</span>
       </div>
-      <ol className="mb-3 grid grid-cols-4 gap-2">
+      <ol className="mb-3 grid grid-cols-5 gap-2">
         {options.production_stages.map((o, i) => {
           const [n, total] = counts[o.value];
           const state = done || i < current ? "done" : i === current ? "active" : "later";
@@ -65,20 +68,29 @@ export default function ProductionStep({
         {scenes.map((s) => (
           <span
             key={s.id}
-            title={s.line ? `${s.speaker_name}: ${s.line}` : "konuşma yok"}
+            title={[s.line ? `${s.speaker_name}: ${s.line}` : "konuşma yok", s.lip_note].filter(Boolean).join("\n")}
             className={`rounded px-2 py-0.5 text-xs ${
-              s.status === "tamamlandi"
-                ? "bg-emerald-500/20 text-emerald-300"
-                : s.audio_path
-                  ? "bg-indigo-500/20 text-indigo-300"
-                  : "bg-slate-800 text-slate-400"
+              s.lip_status === "atlandi"
+                ? "bg-amber-500/20 text-amber-300"
+                : s.status === "tamamlandi" && s.lip_status !== "bekliyor"
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : s.audio_path
+                    ? "bg-indigo-500/20 text-indigo-300"
+                    : "bg-slate-800 text-slate-400"
             }`}
           >
-            {s.order}
+            {s.order} · {s.kind === "video" ? "video" : "kamera"}
             {s.audio_duration ? ` · ${s.audio_duration.toFixed(1)} sn` : ""}
+            {s.lip_status === "tamam" ? " · dudak" : ""}
           </span>
         ))}
       </div>
+      {skipped.length > 0 && (
+        <p className="mb-3 text-xs text-amber-300">
+          {skipped.map((s) => `Sahne ${s.order}: ${s.lip_note || "ağız hareketi atlandı"}`).join(" · ")}. Bu sahnelerde klip
+          olduğu gibi kullanıldı.
+        </p>
+      )}
       <div className="flex gap-2">
         {PRODUCING.has(video.status) && (
           <Button variant="ghost" onClick={() => act(() => api.post(`/api/videos/${video.id}/pause`))}>
@@ -99,8 +111,8 @@ export default function ProductionStep({
       </div>
       {video.error && <p className="mt-2 text-sm text-rose-400">{video.error}</p>}
       <p className="mt-2 text-xs text-slate-500">
-        Biten replik ve klipler diske yazılır; duraklatılan veya kapanan iş kaldığı yerden devam eder. Bu fazda &quot;video&quot; sahneleri de
-        kamera hareketiyle yapılır; gerçek video klip ve dudak senkronu Faz 5&apos;te.
+        Biten replik, klip parçası ve dudak klibi diske yazılır; duraklatılan veya kapanan iş kaldığı yerden devam eder. &quot;Video&quot;
+        sahneleri LTX-Video ile üretilir (laptopta sahne başına 1-2 dakika), &quot;kamera&quot; sahneleri görsel üzerine kamera hareketidir.
       </p>
     </>
   );

@@ -5,7 +5,7 @@ import math
 from sqlmodel import Session, select
 
 from app import options
-from app.models import Character, CharacterImage, Video, Workflow, WorkflowCharacter
+from app.models import Character, CharacterImage, Scene, Video, Workflow, WorkflowCharacter
 
 
 def character_missing(session: Session, character: Character) -> list[str]:
@@ -94,12 +94,31 @@ SECONDS_PER_LINE = 10  # Chatterbox, 14 kelimelik replik
 SECONDS_PER_CLIP = 4  # FFmpeg kamera hareketi, 1080p, ~7 sn'lik sahne
 FIXED_SECONDS = 45  # Chatterbox ve Whisper yüklemeleri
 MERGE_SECONDS_PER_VIDEO_SECOND = 1.0  # altyazı yakma ve kodlama
+# Faz 5 ölçümleri (aynı laptop): LTX 576x1024 kare başına ~0.42 sn (24 fps), model yükleme ~30 sn;
+# MuseTalk yükleme ~30 sn ve konuşan sahne başına ~25 sn; basit ağız hareketi sahne başına ~11 sn.
+LTX_SECONDS_PER_VIDEO_SECOND = 10
+LTX_FIXED_SECONDS = 30
+LIPS_SECONDS = {"musetalk": (30, 25), "mouth": (5, 11)}  # (yükleme, konuşan sahne başına)
 
 
-def estimate_minutes(wf: Workflow) -> int:
-    """Laptop tahmini. Gerçek video klipler (Faz 5) eklenince sahne başına süreleri buraya girer."""
+def estimate_minutes(wf: Workflow, scenes: list[Scene] | None = None) -> int:
+    """Laptop tahmini. Sahneler biliniyorsa video/kamera türü ve konuşan karakter sayısı onlardan alınır."""
     if not wf.duration_sec:
         return 0
-    scenes = math.ceil(wf.duration_sec / options.SECONDS_PER_SCENE)
-    merge = wf.duration_sec * MERGE_SECONDS_PER_VIDEO_SECOND
-    return math.ceil((FIXED_SECONDS + merge + scenes * (SECONDS_PER_LINE + SECONDS_PER_CLIP)) / 60)
+    if scenes:
+        count = len(scenes)
+        video = sum(s.kind == "video" for s in scenes)
+        talking = sum(bool(s.speaker_character_id and s.line.strip()) for s in scenes)
+    else:
+        count = math.ceil(wf.duration_sec / options.SECONDS_PER_SCENE)
+        video = count if wf.scene_mode == "tam" else math.ceil(count / 2)
+        talking = math.ceil(count / 2)
+    per_scene = wf.duration_sec / count
+    seconds = FIXED_SECONDS + wf.duration_sec * MERGE_SECONDS_PER_VIDEO_SECOND
+    seconds += count * SECONDS_PER_LINE + (count - video) * SECONDS_PER_CLIP
+    if video:
+        seconds += LTX_FIXED_SECONDS + video * per_scene * LTX_SECONDS_PER_VIDEO_SECOND
+    if talking:
+        load, each = LIPS_SECONDS["musetalk" if wf.style == "gercekci" else "mouth"]
+        seconds += load + talking * each
+    return math.ceil(seconds / 60)

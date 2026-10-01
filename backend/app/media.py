@@ -138,6 +138,35 @@ def render_still(image: Path, out: Path, seconds: float, motion: str, width: int
     tmp.replace(out)
 
 
+def fit_clip(segments: list[Path], out: Path, seconds: float, width: int, height: int) -> None:
+    """Üretilen video parçalarını tek klibe çevirir: büyütür, ortadan kırpar, FPS'e çevirir, süreyi tutturur.
+
+    Sonraki parçalar öncekinin son karesinden başladığı için ilk kareleri atılır. Klip kısa kalırsa
+    son kare bekletilir.
+    """
+    inputs: list[str] = []
+    graph = []
+    for i, seg in enumerate(segments):
+        inputs += ["-i", str(seg)]
+        trim = "trim=start_frame=1,setpts=PTS-STARTPTS," if i else ""
+        graph.append(f"[{i}:v]{trim}setsar=1[s{i}]")
+    joined = "".join(f"[s{i}]" for i in range(len(segments)))
+    graph.append(
+        f"{joined}concat=n={len(segments)}:v=1:a=0,"
+        f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},"
+        f"fps={FPS},tpad=stop_mode=clone:stop_duration={seconds:.3f},format=yuv420p[v]"
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp.mp4")
+    run([*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-t", f"{seconds:.3f}", "-an",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(tmp)])
+    tmp.replace(out)
+
+
+def last_frame(video: Path, out: Path) -> None:
+    run(["-sseof", "-0.5", "-i", str(video), "-update", "1", "-q:v", "1", str(out)])
+
+
 def cover(image: Path, out: Path, width: int, height: int) -> None:
     run(["-i", str(image), "-vf",
          f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}",

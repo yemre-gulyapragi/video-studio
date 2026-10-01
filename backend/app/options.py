@@ -77,6 +77,7 @@ PRODUCTION_STAGES = {
     "ses": "Seslendirme",
     "altyazi": "Altyazı zamanlaması",
     "klip": "Sahne klipleri",
+    "dudak": "Dudak / ağız",
     "birlestirme": "Birleştirme",
 }
 

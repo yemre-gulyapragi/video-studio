@@ -2,6 +2,7 @@
 
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -12,6 +13,8 @@ CHECKPOINT = "sd_xl_base_1.0.safetensors"
 LIGHTNING_LORA = "sdxl_lightning_8step_lora.safetensors"
 IPADAPTER_MODEL = "ip-adapter-plus_sdxl_vit-h.safetensors"
 CLIP_VISION = "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+LTX_CHECKPOINT = "ltxv-2b-0.9.8-distilled-fp8.safetensors"
+LTX_TEXT_ENCODER = "t5xxl_fp8_e4m3fn_scaled.safetensors"
 CLIENT_ID = f"videostudio-{uuid.uuid4().hex[:8]}"
 
 
@@ -21,6 +24,10 @@ class ComfyError(Exception):
 
 class ComfyUnavailable(ComfyError):
     """ComfyUI'a hiç ulaşılamadı."""
+
+
+class ComfyStopped(ComfyError):
+    """İş duraklatıldı veya iptal edildi; ComfyUI'daki iş kesildi."""
 
 
 @dataclass
@@ -151,10 +158,28 @@ def _execution_error(entry: dict) -> str:
 def generate(base: str, job: ImageJob, use_ipadapter: bool, timeout: float = 600) -> bytes:
     """Görseli üretir ve PNG baytlarını döndürür."""
     reference_name = upload_image(base, job.reference) if (job.reference and use_ipadapter) else None
+    return run(base, build_workflow(job, reference_name), "sdxl", timeout)[0]
+
+
+_family: str | None = None
+
+
+def run(
+    base: str, workflow: dict, family: str, timeout: float, should_stop: Callable[[], bool] = lambda: False
+) -> tuple[bytes, dict]:
+    """İş akışını çalıştırır; "save" düğümünün ilk çıktısını (baytlar, dosya bilgisi) döndürür.
+
+    family: model ailesi (sdxl, ltxv). Aile değişince önceki modeller boşaltılır; SDXL, LTX ve T5
+    birlikte 16 GB RAM'e sığmıyor. should_stop doğru dönerse iş ComfyUI'da kesilir.
+    """
+    global _family
+    if _family != family:
+        free_memory(base)
+    _family = family
     r = _request(
         "POST",
         f"{base}/prompt",
-        json={"prompt": build_workflow(job, reference_name), "client_id": CLIENT_ID},
+        json={"prompt": workflow, "client_id": CLIENT_ID},
     )
     if r.status_code != 200:
         body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
@@ -168,6 +193,9 @@ def generate(base: str, job: ImageJob, use_ipadapter: bool, timeout: float = 600
     end = time.time() + timeout
     while time.time() < end:
         time.sleep(1)
+        if should_stop():
+            cancel(base, prompt_id)
+            raise ComfyStopped("durduruldu")
         history = _request("GET", f"{base}/history/{prompt_id}").json()
         entry = history.get(prompt_id)
         if not entry:
@@ -176,20 +204,25 @@ def generate(base: str, job: ImageJob, use_ipadapter: bool, timeout: float = 600
             raise ComfyError(_execution_error(entry))
         images = entry.get("outputs", {}).get("save", {}).get("images", [])
         if not images and entry.get("status", {}).get("completed"):
-            raise ComfyError("ComfyUI görsel döndürmedi")
+            raise ComfyError("ComfyUI çıktı döndürmedi")
         if images:
             img = images[0]
             view = _request(
                 "GET",
                 f"{base}/view",
                 params={"filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")},
-                timeout=60,
+                timeout=120,
             )
             if view.status_code != 200:
-                raise ComfyError("Üretilen görsel indirilemedi")
-            return view.content
+                raise ComfyError("Üretilen dosya indirilemedi")
+            return view.content, img
+    cancel(base, prompt_id)
+    raise ComfyError(f"ComfyUI işi {int(timeout)} saniyede bitmedi")
+
+
+def cancel(base: str, prompt_id: str) -> None:
+    _request("POST", f"{base}/queue", json={"delete": [prompt_id]})
     _request("POST", f"{base}/interrupt")
-    raise ComfyError(f"Görsel {int(timeout)} saniyede bitmedi")
 
 
 def free_memory(base: str) -> None:

@@ -1,4 +1,5 @@
-"""Faz 4 motorları: seslendirme (Chatterbox Multilingual), altyazı zamanlaması (faster-whisper) ve FFmpeg.
+"""Ses ve dudak motorları: seslendirme (Chatterbox Multilingual), altyazı zamanlaması (faster-whisper),
+dudak senkronu (MuseTalk 1.5 + YuNet yüz bulucu) ve FFmpeg.
 
 Ses motoru PyTorch istediği için uygulamanın .venv'ine değil engines/voice/venv'e kurulur.
 Modeller backend/sidecar/models.json'daki sabit sürümlerle engines/voice/models altına iner
@@ -6,7 +7,8 @@ Modeller backend/sidecar/models.json'daki sabit sürümlerle engines/voice/model
 Yeniden çalıştırmak güvenlidir; olanı atlar, yarım kalanı devam ettirir.
 
 Kullanım:  .venv\\Scripts\\python.exe scripts\\ses_kur.py
-Lisanslar: Chatterbox MIT, faster-whisper MIT, Whisper large-v3-turbo ağırlıkları MIT.
+Lisanslar: Chatterbox MIT, faster-whisper MIT, Whisper large-v3-turbo ağırlıkları MIT,
+MuseTalk 1.5 MIT, sd-vae-ft-mse MIT, whisper-tiny Apache 2.0, YuNet MIT, OpenCV Apache 2.0.
 """
 
 import os
@@ -26,7 +28,7 @@ FFMPEG_DIR = ROOT / "engines" / "ffmpeg"
 FFMPEG_ZIP = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
 
 TORCH = ["torch==2.6.0", "torchaudio==2.6.0", "--index-url", "https://download.pytorch.org/whl/cu124"]
-PACKAGES = ["chatterbox-tts==0.1.7", "faster-whisper==1.2.1"]
+PACKAGES = ["chatterbox-tts==0.1.7", "faster-whisper==1.2.1", "opencv-python-headless==4.10.0.84"]
 
 
 def log(msg: str) -> None:
@@ -51,7 +53,7 @@ def install_venv() -> None:
         run(*base_python(), "-m", "venv", str(VENV))
         run(str(PYTHON), "-m", "pip", "install", "--upgrade", "pip", "-q")
     probe = subprocess.run(
-        [str(PYTHON), "-c", "import torch, chatterbox, faster_whisper; print(torch.cuda.is_available())"],
+        [str(PYTHON), "-c", "import torch, chatterbox, faster_whisper, cv2; print(torch.cuda.is_available())"],
         capture_output=True,
         text=True,
     )
@@ -60,12 +62,12 @@ def install_venv() -> None:
         return
     log("PyTorch 2.6 (CUDA 12.4) kuruluyor, ~2.5 GB")
     run(str(PYTHON), "-m", "pip", "install", *TORCH)
-    log("Chatterbox ve faster-whisper kuruluyor")
+    log("Chatterbox, faster-whisper ve OpenCV kuruluyor")
     run(str(PYTHON), "-m", "pip", "install", *PACKAGES)
 
 
 def download_models() -> None:
-    log("ses ve altyazı modelleri indiriliyor (~4.8 GB, yarım kalırsa devam eder)")
+    log("ses, altyazı ve dudak modelleri indiriliyor (~8.7 GB, yarım kalırsa devam eder)")
     env = {**os.environ, "VS_VOICE_MODELS": str(VOICE / "models")}
     subprocess.run([str(PYTHON), str(RUNNER), "download"], check=True, env=env)
 

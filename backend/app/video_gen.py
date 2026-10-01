@@ -1,0 +1,216 @@
+"""Görselden video (Faz 5): LTX-Video 2B 0.9.8 distilled, ComfyUI üzerinden.
+
+Klip onaylı sahne görselinden başlar, böylece karakter storyboard'daki gibi kalır. 6 GB'ta düşük
+çözünürlükte üretilir, FFmpeg ile final boyuta büyütülür. Uzun sahne birkaç parçada üretilir;
+her parça öncekinin son karesinden devam eder.
+Lisans: LTXV Open Weights License 0.X. Yıllık geliri 10 milyon doların altındakiler için ticari
+dahil ücretsiz; üretilen içeriğin yapay zeka ile üretildiği belirtilmeli (çıktı klasöründe yazılır).
+"""
+
+import json
+import logging
+import math
+from collections.abc import Callable
+from pathlib import Path
+
+from sqlmodel import Session, select
+
+from app import comfy, comfy_process, gemini, gpu, imaging, media
+from app.db import engine
+from app.models import Scene, Video, Workflow
+from app.routers.settings import read_all
+from app.validation import workflow_characters
+
+log = logging.getLogger("videostudio.video")
+
+# Distilled modelin kendi zaman çizelgesi (Lightricks ltxv-2b-0.9.6/0.9.8-distilled yapılandırması).
+SIGMAS = "1.0, 0.9937, 0.9875, 0.9812, 0.975, 0.9094, 0.725, 0.4219, 0.0"
+GEN_FPS = 24
+MAX_FRAMES = 193  # parça başına 8 sn; daha uzunu 6 GB'ta yavaşlıyor ve hareket bozuluyor
+# Üretim boyutu (32'nin katı). Final boyuta FFmpeg büyütür. RTX 4050 6 GB ölçümü: 576x1024'te 161 kare
+# ~67 sn. 704x1248 belleğe sığıyor (5.2 GB) ama 2B model o boyda çizgi karakterin başını çoğaltıyor.
+SIZES = {"9:16": (576, 1024), "16:9": (1024, 576), "4:5": (640, 800), "1:1": (704, 704)}
+NEGATIVE = "worst quality, inconsistent motion, blurry, jittery, distorted, deformed face, text, watermark"
+TIMEOUT = 3600
+
+PROMPT_SYSTEM = """You write prompts for LTX-Video, a small image-to-video model. The first frame is the given still image; the prompt describes what happens next. Output English only.
+- scenes[].prompt: one paragraph, 40-90 words, chronological, present tense. Start with the main action in one sentence, then specific movements and gestures, then character and background details as they appear in the image, then the camera, then lighting and mood.
+- Keep motion small and slow. Characters stay where they are in the image: no jumping, running, walking toward or away from the camera, turning around, spinning or leaving the frame. Good motion: talking, nodding, blinking, a head tilt, ears, hair, clothes and tails moving, a small hand or paw gesture, background elements like rain, leaves or water moving. Large motion makes this model deform the characters.
+- Camera: "The camera is static" or "a very slow, subtle push-in"; a slow pan only if the camera note asks for it. Never pull back, zoom out, orbit or cut.
+- Keep the same characters, place and framing. No new characters, no text on screen.
+- If the scene has a speaking character, they look at the camera and talk, their mouth opening and closing as they speak, with small natural head movements.
+- Refer to characters with short nouns ("the girl", "the owl"); use the given appearance tags for their looks.
+- No art-style words; the style is given and must be kept as is."""
+
+
+def frames_for(seconds: float) -> list[int]:
+    """Sahne süresi için parça kare sayıları (her biri 8k+1). Parçalar birer kare örtüşür."""
+    needed = max(int(math.ceil(seconds * GEN_FPS)), 1)
+    count = max(1, math.ceil(needed / (MAX_FRAMES - 1)))
+    per = math.ceil(needed / count)
+    return [min(MAX_FRAMES, 8 * math.ceil(per / 8) + 1)] * count
+
+
+def size_for(aspect: str) -> tuple[int, int]:
+    return SIZES.get(aspect, SIZES["9:16"])
+
+
+def build_workflow(prompt: str, image_name: str, width: int, height: int, frames: int, seed: int) -> dict:
+    return {
+        "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": comfy.LTX_CHECKPOINT}},
+        "te": {"class_type": "CLIPLoader", "inputs": {"clip_name": comfy.LTX_TEXT_ENCODER, "type": "ltxv", "device": "default"}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["te", 0]}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"text": NEGATIVE, "clip": ["te", 0]}},
+        "img": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        # Model videolarla eğitildi; başlangıç karesine hafif sıkıştırma izi eklemek hareketi canlandırıyor.
+        "pre": {"class_type": "LTXVPreprocess", "inputs": {"image": ["img", 0], "img_compression": 35}},
+        "i2v": {
+            "class_type": "LTXVImgToVideo",
+            "inputs": {
+                "positive": ["pos", 0], "negative": ["neg", 0], "vae": ["ckpt", 2], "image": ["pre", 0],
+                "width": width, "height": height, "length": frames, "batch_size": 1, "strength": 1.0,
+            },
+        },
+        "cond": {
+            "class_type": "LTXVConditioning",
+            "inputs": {"positive": ["i2v", 0], "negative": ["i2v", 1], "frame_rate": float(GEN_FPS)},
+        },
+        "sigmas": {"class_type": "ManualSigmas", "inputs": {"sigmas": SIGMAS}},
+        "sampler": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "sample": {
+            "class_type": "SamplerCustom",
+            "inputs": {
+                "model": ["ckpt", 0], "add_noise": True, "noise_seed": seed, "cfg": 1.0,
+                "positive": ["cond", 0], "negative": ["cond", 1], "sampler": ["sampler", 0],
+                "sigmas": ["sigmas", 0], "latent_image": ["i2v", 2],
+            },
+        },
+        # Parça parça çözme: 6 GB'ta tüm kareleri tek seferde çözmek belleği aşıyor.
+        "decode": {
+            "class_type": "VAEDecodeTiled",
+            "inputs": {
+                "samples": ["sample", 0], "vae": ["ckpt", 2],
+                "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8,
+            },
+        },
+        "video": {"class_type": "CreateVideo", "inputs": {"images": ["decode", 0], "fps": float(GEN_FPS)}},
+        "save": {
+            "class_type": "SaveVideo",
+            "inputs": {
+                "video": ["video", 0], "filename_prefix": "videostudio/klip", "format": "mp4", "format.codec": "h264",
+                "format.codec.encoding": "re-encode", "format.codec.encoding.crf": 16.0,
+            },
+        },
+    }
+
+
+def _base() -> str:
+    with Session(engine) as session:
+        return read_all(session)["comfyui_url"].rstrip("/")
+
+
+def _drop_output(info: dict) -> None:
+    """ComfyUI'ın çıktı klasöründe kopya birikmesin (yalnızca uygulamanın kendi ComfyUI'ı için)."""
+    path = comfy_process.PORTABLE / "ComfyUI" / "output" / info.get("subfolder", "") / info.get("filename", "")
+    if path.is_file():
+        path.unlink(missing_ok=True)
+
+
+def render_segment(image: Path, prompt: str, width: int, height: int, frames: int, seed: int,
+                   should_stop: Callable[[], bool]) -> bytes:
+    base = _base()
+    with gpu.use("comfy"):
+        comfy_process.ensure_running(base)
+        name = comfy.upload_image(base, image)
+        data, info = comfy.run(base, build_workflow(prompt, name, width, height, frames, seed), "ltxv", TIMEOUT, should_stop)
+    _drop_output(info)
+    return data
+
+
+def make_clip(image: Path, prompt: str, seed: int, seconds: float, aspect: str, out: Path,
+              out_size: tuple[int, int], work: Path, should_stop: Callable[[], bool] = lambda: False) -> None:
+    """Sahne klibini üretir. Biten parçalar diskte kalır; iş kesilirse kalan parçadan devam edilir."""
+    width, height = size_for(aspect)
+    plan = frames_for(seconds)
+    segments: list[Path] = []
+    start = image
+    for i, frames in enumerate(plan):
+        seg = work / f"{out.stem}_ltx{i}_{seed}_{frames}f_{width}x{height}.mp4"
+        if not seg.is_file():
+            data = render_segment(start, prompt, width, height, frames, seed + i, should_stop)
+            tmp = seg.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(seg)
+        segments.append(seg)
+        if i < len(plan) - 1:
+            start = work / f"{seg.stem}_son.png"
+            media.last_frame(seg, start)
+    media.fit_clip(segments, out, seconds, *out_size)
+
+
+def fallback_prompt(scene: Scene, speaking: bool) -> str:
+    action = (
+        "The character stays in place, looks at the camera and talks, the mouth opening and closing, "
+        "with small natural head movements. " if speaking else ""
+    )
+    return (
+        f"{action}Gentle, slow motion in the scene, subtle movement of hair, clothes and background elements. "
+        f"{scene.image_prompt}. The camera is static. Consistent lighting, high quality."
+    )
+
+
+def write_prompts(video_id: int) -> None:
+    """Video sahnelerinin LTX istemlerini tek Gemini çağrısıyla yazar; Gemini yoksa yerel istem kullanılır."""
+    with Session(engine) as session:
+        video = session.get(Video, video_id)
+        wf = session.get(Workflow, video.workflow_id)
+        scenes = [s for s in session.exec(select(Scene).where(Scene.video_id == video_id).order_by(Scene.order))
+                  if s.kind == "video" and not s.video_prompt]
+        if not scenes:
+            return
+        settings = read_all(session)
+        chars = workflow_characters(session, wf.id)
+        names = {c.id: c.name for c in chars}
+        payload = {
+            "style": imaging.style_text(wf.style, wf.custom_style),
+            "characters": [{"name": c.name, "tag": c.prompt_en} for c in chars if c.prompt_en],
+            "scenes": [
+                {
+                    "n": s.order,
+                    "image_prompt": s.image_prompt,
+                    "setting_tr": s.setting,
+                    "description_tr": s.description,
+                    "emotion_tr": s.emotion,
+                    "camera_tr": s.camera,
+                    "speaking_character": names.get(s.speaker_character_id, "") if s.line.strip() else "",
+                }
+                for s in scenes
+            ],
+        }
+        key, models = settings["gemini_api_key"], [settings["gemini_model"], settings["gemini_fallback_model"]]
+        ids = [s.id for s in scenes]
+    schema = {
+        "type": "object",
+        "properties": {
+            "scenes": {
+                "type": "array",
+                "minItems": len(ids),
+                "maxItems": len(ids),
+                "items": {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]},
+            }
+        },
+        "required": ["scenes"],
+    }
+    try:
+        data, _ = gemini.generate_json(key, models, PROMPT_SYSTEM, json.dumps(payload, ensure_ascii=False), schema)
+        prompts = [str(item.get("prompt", "")).strip() for item in data.get("scenes", [])]
+    except gemini.GeminiError as exc:
+        log.warning("Video istemleri Gemini ile yazılamadı, yerel istem kullanılacak: %s", exc)
+        prompts = []
+    with Session(engine) as session:
+        for n, scene_id in enumerate(ids):
+            s = session.get(Scene, scene_id)
+            speaking = bool(s.line.strip() and s.speaker_character_id)
+            s.video_prompt = (prompts[n] if n < len(prompts) else "") or fallback_prompt(s, speaking)
+            session.add(s)
+        session.commit()

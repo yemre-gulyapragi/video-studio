@@ -1,4 +1,4 @@
-"""ComfyUI (taşınabilir) ve Faz 3 modellerini indirir. Yarım kalan indirmeye kaldığı yerden devam eder.
+"""ComfyUI (taşınabilir), Faz 3 görsel ve Faz 5 video modellerini indirir. Yarım kalan indirmeye kaldığı yerden devam eder.
 
 Kullanım:  .venv\\Scripts\\python.exe scripts\\comfyui_kur.py
 """
@@ -31,6 +31,13 @@ MODELS = [
      "models/ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors"),
     (f"{HF}/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors",
      "models/clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"),
+    # Faz 5, görselden video. LTX-Video 2B 0.9.8 distilled fp8: LTXV Open Weights License 0.X (yıllık geliri
+    # 10 milyon doların altındakilere ticari dahil ücretsiz; içeriğin yapay zeka ile üretildiği belirtilmeli).
+    # Metin kodlayıcı T5 v1.1 XXL fp8: Apache 2.0.
+    (f"{HF}/Lightricks/LTX-Video/resolve/8984fa25007f376c1a299016d0957a37a2f797bb/ltxv-2b-0.9.8-distilled-fp8.safetensors",
+     "models/checkpoints/ltxv-2b-0.9.8-distilled-fp8.safetensors"),
+    (f"{HF}/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
+     "models/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors"),
 ]
 IPADAPTER_NODE = "https://github.com/cubiq/ComfyUI_IPAdapter_plus"
 

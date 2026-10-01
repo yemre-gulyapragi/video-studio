@@ -59,6 +59,9 @@ def _env() -> dict[str, str]:
         "HF_HUB_DISABLE_TELEMETRY": "1",
         "PYTHONIOENCODING": "utf-8",
         "TOKENIZERS_PARALLELISM": "false",
+        # Günlüğe yüzlerce satır ilerleme çubuğu yazılmasın.
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "TRANSFORMERS_VERBOSITY": "error",
     }
 
 
@@ -67,18 +70,22 @@ def run_batch(
     payload: dict,
     on_result: Callable[[dict], None],
     should_stop: Callable[[], bool] = lambda: False,
+    runner: Path = RUNNER,
+    label: str = "Ses motoru",
 ) -> None:
+    """runner: yan süreç betiği (ses veya dudak). Günlük data/<betik adı>.log dosyasına yazılır."""
     if not installed():
-        raise VoiceError("Ses motoru kurulu değil. Proje klasöründe scripts\\ses_kur.py çalıştırılmalı.")
+        raise VoiceError(f"{label} kurulu değil. Proje klasöründe scripts\\ses_kur.py çalıştırılmalı.")
     tmp = DATA_DIR / "tmp"
     tmp.mkdir(exist_ok=True)
     job = tmp / f"{command}_{uuid.uuid4().hex[:8]}.json"
     job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    log_file = open(DATA_DIR / "voice.log", "a", encoding="utf-8")
+    log_name = f"{runner.stem.removesuffix('_runner')}.log"
+    log_file = open(DATA_DIR / log_name, "a", encoding="utf-8")
     log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {command} ({len(payload.get('items', []))} öğe)\n")
     log_file.flush()
     proc = subprocess.Popen(
-        [str(PYTHON), "-u", str(RUNNER), command, str(job)],
+        [str(PYTHON), "-u", str(runner), command, str(job)],
         stdout=subprocess.PIPE,
         stderr=log_file,
         env=_env(),
@@ -124,7 +131,7 @@ def run_batch(
         log_file.close()
         job.unlink(missing_ok=True)
     if not finished:
-        raise VoiceError(f"Ses motoru beklenmedik şekilde kapandı (kod {proc.returncode}). Ayrıntı: data/voice.log")
+        raise VoiceError(f"{label} beklenmedik şekilde kapandı (kod {proc.returncode}). Ayrıntı: data/{log_name}")
 
 
 def synthesize(items: list[dict], language: str, on_result, should_stop=lambda: False) -> None:

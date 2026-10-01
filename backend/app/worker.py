@@ -3,11 +3,11 @@
 Aşamalar (6 GB'ta aynı anda tek model, aşama aşama):
   1. ses         tüm replikler Chatterbox ile karakter sesinden
   2. altyazi     faster-whisper kelime zamanları (metin senaryodan)
-  3. klip        her sahne görselden kamera hareketli klip (FFmpeg)
-  4. birlestirme geçişler, ses izi, müzik (konuşmada kısılır), altyazı, çıktı klasörü
-Her replik ve klip bittiği anda diske yazılır. Duraklatılan, iptal edilen veya kapanan
-iş, uygulama açılınca kalan parçadan devam eder. Gerçek video klipler ve dudak
-senkronu Faz 5'te 3. aşamaya eklenir; şimdilik "video" sahneleri de kamera hareketidir.
+  3. klip        "video" sahneleri LTX-Video ile (ComfyUI), "kamera" sahneleri FFmpeg kamera hareketiyle
+  4. dudak       karakterin konuştuğu sahneler: gerçekçide MuseTalk, anime/3D'de sese göre ağız aç-kapa
+  5. birlestirme geçişler, ses izi, müzik (konuşmada kısılır), altyazı, çıktı klasörü
+Her replik, klip parçası ve dudak klibi bittiği anda diske yazılır. Duraklatılan, iptal edilen
+veya kapanan iş, uygulama açılınca kalan parçadan devam eder.
 """
 
 import asyncio
@@ -20,14 +20,16 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import media, options, subtitles, voice
+from app import comfy, comfy_process, lips, media, options, subtitles, video_gen, voice
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
 
 log = logging.getLogger("videostudio.worker")
 TICK_SECONDS = 1.5
-STAGE_WEIGHTS = {"ses": 0.4, "altyazi": 0.15, "klip": 0.3, "birlestirme": 0.15}
+STAGE_WEIGHTS = {"ses": 0.15, "altyazi": 0.05, "klip": 0.55, "dudak": 0.15, "birlestirme": 0.1}
+# LTX-Video lisansı içeriğin yapay zeka ile üretildiğinin belirtilmesini istiyor.
+AI_NOTICE = {"tr": "Bu video yapay zeka ile üretilmiştir.", "en": "This video was made with AI."}
 STRONG = ("heyecan", "korku", "öfke", "kızgın", "şaşkın", "coşku", "panik", "sevinç", "neşe", "çığlık")
 CALM = ("sakin", "hüzün", "üzgün", "huzur", "yorgun", "düşünceli", "fısıl", "uykulu")
 
@@ -65,9 +67,12 @@ def recover_interrupted() -> None:
         session.commit()
 
 
+def platform(wf: Workflow) -> dict:
+    return options.PLATFORMS.get(wf.platform or "", options.PLATFORMS["reels"])
+
+
 def resolution(wf: Workflow) -> tuple[int, int]:
-    res = options.PLATFORMS.get(wf.platform or "", options.PLATFORMS["reels"])["resolution"]
-    w, h = res.split("x")
+    w, h = platform(wf)["resolution"].split("x")
     return int(w), int(h)
 
 
@@ -120,10 +125,12 @@ def has_audio(s: Scene) -> bool:
 
 def update_progress(v: Video, scenes: list[Scene], stage: str) -> None:
     lines = spoken(scenes)
+    talking = [s for s in scenes if lips.needed(s)]
     done = {
         "ses": sum(has_audio(s) for s in lines) / len(lines) if lines else 1.0,
         "altyazi": sum(bool(s.words_json) for s in lines) / len(lines) if lines else 1.0,
         "klip": sum(s.status == "tamamlandi" for s in scenes) / len(scenes) if scenes else 1.0,
+        "dudak": sum(s.lip_status in ("tamam", "atlandi") for s in talking) / len(talking) if talking else 1.0,
         "birlestirme": 1.0 if v.status == "tamamlandi" else 0.0,
     }
     v.stage = stage
@@ -175,8 +182,19 @@ class Job:
                 return self.align(session, wf, lines)
             pending = [s for s in scenes if s.status != "tamamlandi"]
             if pending:
+                self.mark(session, v, scenes, "klip")
                 return self.clip(session, wf, scenes, pending[0])
+            talking = [s for s in scenes if s.lip_status == "bekliyor"]
+            if talking:
+                self.mark(session, v, scenes, "dudak")
+                return self.lip_sync(session, wf, talking)
             return self.finish(session, v, wf, scenes)
+
+    def mark(self, session: Session, v: Video, scenes: list[Scene], stage: str) -> None:
+        if v.stage != stage:
+            update_progress(v, scenes, stage)
+            session.add(v)
+            session.commit()
 
     def voices(self, session: Session, v: Video, wf: Workflow, scenes: list[Scene]) -> None:
         settings = read_all(session)
@@ -251,21 +269,73 @@ class Job:
                     store(scene_id, [])
 
     def clip(self, session: Session, wf: Workflow, scenes: list[Scene], scene: Scene) -> None:
+        if scene.kind == "video" and not comfy_process.model_status()["ltxv"]:
+            raise media.MediaError(
+                "Video modeli (LTX-Video) kurulu değil. Proje klasöründe scripts\\comfyui_kur.py çalıştırılmalı."
+            )
+        if scene.kind == "video" and not scene.video_prompt:
+            session.close()
+            return video_gen.write_prompts(self.id)
         slots = scene_slots(wf, scenes)
         slot = slots[scenes.index(scene)]
         image = upload_path(scene.image_path)
         if not image:
             raise media.MediaError(f"Sahne {scene.order} görseli bulunamadı")
         width, height = resolution(wf)
-        out = self.work_dir("klipler") / f"sahne_{scene.order:02d}.mp4"
+        folder = self.work_dir("klipler")
+        out = folder / f"sahne_{scene.order:02d}.mp4"
+        kind, prompt, seed = scene.kind, scene.video_prompt, scene.image_seed or scene.id
         motion = media.pick_motion(scene.camera, scene.order)
-        scene_id = scene.id
+        scene_id, talking = scene.id, lips.needed(scene)
+        aspect = platform(wf)["aspect"]
         session.close()
-        media.render_still(image, out, slot.clip, motion, width, height)
+        if kind == "video":
+            try:
+                video_gen.make_clip(image, prompt, seed, slot.clip, aspect, out, (width, height), folder, self.stopped)
+            except comfy.ComfyStopped:
+                raise Stopped()
+        else:
+            media.render_still(image, out, slot.clip, motion, width, height)
         self.save_scene(
             scene_id, "klip",
             clip_path=out.relative_to(UPLOAD_DIR).as_posix(), clip_duration=slot.clip, status="tamamlandi",
+            lip_status="bekliyor" if talking else "", lip_note="",
         )
+
+    def lip_sync(self, session: Session, wf: Workflow, talking: list[Scene]) -> None:
+        folder = self.work_dir("klipler")
+        mode = lips.mode_for(wf)
+        items = [
+            {
+                "id": s.id,
+                "mode": mode,
+                "video": str(folder / f"sahne_{s.order:02d}.mp4"),
+                "audio": str(UPLOAD_DIR / s.audio_path),
+                "audio_start": media.LEAD,
+                "duration": s.audio_duration,
+                "out": str(folder / f"sahne_{s.order:02d}_dudak.mp4"),
+            }
+            for s in talking
+        ]
+        outs = {i["id"]: Path(i["out"]) for i in items}
+        session.close()
+        errors: list[str] = []
+
+        def on_result(msg: dict) -> None:
+            if not msg.get("ok"):
+                errors.append(f"Dudak senkronu yapılamadı: {msg.get('error', '?')}")
+            elif msg.get("skipped"):
+                self.save_scene(msg["id"], "dudak", lip_status="atlandi", lip_note=msg.get("note", ""))
+            else:
+                rel = outs[msg["id"]].relative_to(UPLOAD_DIR).as_posix()
+                self.save_scene(msg["id"], "dudak", clip_path=rel, lip_status="tamam", lip_note="")
+
+        try:
+            lips.run(items, on_result, self.stopped)
+        except voice.VoiceStopped:
+            raise Stopped()
+        if errors:
+            raise voice.VoiceError(errors[0])
 
     def finish(self, session: Session, v: Video, wf: Workflow, scenes: list[Scene]) -> None:
         settings = read_all(session)
@@ -347,7 +417,11 @@ class Job:
             shutil.copyfile(work / "final.mp4", folder / "final.mp4")
             shutil.copyfile(work / "kapak.jpg", folder / "kapak.jpg")
             (folder / "senaryo.txt").write_text(v.script, encoding="utf-8")
-            (folder / "baslik_aciklama.txt").write_text(v.publish_text or f"{v.title or v.topic}\n", encoding="utf-8")
+            notice = AI_NOTICE.get(wf.language or "tr", AI_NOTICE["tr"])
+            publish = (v.publish_text or f"{v.title or v.topic}\n").rstrip("\n")
+            if notice not in publish:
+                publish += f"\n\n{notice}"
+            (folder / "baslik_aciklama.txt").write_text(publish + "\n", encoding="utf-8")
             (folder / "altyazi.srt").write_text(srt_text, encoding="utf-8")
             for s in scenes:
                 image = upload_path(s.image_path)
@@ -396,7 +470,7 @@ def tick() -> bool:
         Job(video_id).step()
     except Stopped:
         pass
-    except (voice.VoiceError, media.MediaError, OSError) as exc:
+    except (voice.VoiceError, media.MediaError, comfy.ComfyError, OSError) as exc:
         fail(video_id, str(exc))
     except Exception as exc:  # işçi asla ölmemeli
         log.exception("Üretim adımı başarısız")

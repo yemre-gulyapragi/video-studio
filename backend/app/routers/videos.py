@@ -394,7 +394,7 @@ def start_video(video_id: int, session: Session = Depends(get_session)):
     if v.status != "hazir":
         raise HTTPException(409, "Video kontrol ekranında değil")
     wf = session.get(Workflow, v.workflow_id)
-    v.est_minutes = estimate_minutes(wf)
+    v.est_minutes = estimate_minutes(wf, list(session.exec(select(Scene).where(Scene.video_id == v.id))))
     v.progress, v.stage, v.error = 0.0, "", ""
     v.worker = "laptop"
     touch(v, "kuyrukta")

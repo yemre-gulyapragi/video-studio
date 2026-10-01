@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import wave
 from pathlib import Path
 
@@ -8,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
-from app import comfy, gemini, imaging, media, story, subtitles, voice, worker
+from app import comfy, comfy_process, gemini, imaging, lips, media, story, subtitles, video_gen, voice, worker
 from app.db import UPLOAD_DIR, engine, init_db
 from app.main import app
 
@@ -45,6 +46,8 @@ def fake_gemini(monkeypatch):
                 "publish": {"title": "Paylaşan ayı", "description": "Kısa masal.", "hashtags": ["masal", "#çocuk"]},
             }, "fake-model"
         scene = schema["properties"]["scenes"]
+        if "prompt" in scene["items"]["properties"]:
+            return {"scenes": [{"prompt": f"motion {i}"} for i in range(scene["minItems"])]}, "fake-model"
         if "speaker" not in scene["items"]["properties"]:
             names = schema["properties"]["characters"]["items"]["properties"]["name"]["enum"]
             return {
@@ -98,7 +101,7 @@ def fake_voice(monkeypatch):
     """
     state = {"batches": [], "fail_ids": set(), "stop_after": None, "align_error": None}
 
-    def run_batch(command, payload, on_result, should_stop=lambda: False):
+    def run_batch(command, payload, on_result, should_stop=lambda: False, **kwargs):
         state["batches"].append((command, payload))
         if command == "align" and state["align_error"]:
             raise voice.VoiceError(state["align_error"])
@@ -140,6 +143,46 @@ def fake_media(monkeypatch):
     monkeypatch.setattr(media, "render_still", render_still)
     monkeypatch.setattr(media, "compose", compose)
     monkeypatch.setattr(media, "cover", lambda image, out, w, h: out.write_bytes(b"jpg"))
+    return state
+
+
+@pytest.fixture(autouse=True)
+def fake_ltx(monkeypatch):
+    """LTX-Video'yu taklit eder. clips: (istem, tohum, süre, oran, dosya, boyut); missing: model kurulu değil."""
+    state = {"clips": [], "missing": False}
+    real_status = comfy_process.model_status
+
+    def make_clip(image, prompt, seed, seconds, aspect, out, out_size, work, should_stop=lambda: False):
+        if should_stop():
+            raise comfy.ComfyStopped("durduruldu")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"ltx")
+        state["clips"].append((prompt, seed, seconds, aspect, out.name, out_size))
+
+    monkeypatch.setattr(video_gen, "make_clip", make_clip)
+    monkeypatch.setattr(comfy_process, "model_status", lambda: {**real_status(), "ltxv": not state["missing"]})
+    return state
+
+
+@pytest.fixture(autouse=True)
+def fake_lips(monkeypatch):
+    """Dudak motorunu taklit eder. no_face: yüz bulunamayan sahneler; fail_ids: hata veren sahneler."""
+    state = {"batches": [], "no_face": set(), "fail_ids": set()}
+
+    def run(items, on_result, should_stop=lambda: False):
+        state["batches"].append(items)
+        for item in items:
+            if should_stop():
+                raise voice.VoiceStopped("durduruldu")
+            if item["id"] in state["fail_ids"]:
+                on_result({"id": item["id"], "ok": False, "error": "CUDA bellek yetmedi"})
+            elif item["id"] in state["no_face"]:
+                on_result({"id": item["id"], "ok": True, "skipped": True, "note": "Yüz bulunamadı (%10)"})
+            else:
+                Path(item["out"]).write_bytes(b"lips")
+                on_result({"id": item["id"], "ok": True, "face_share": 1.0})
+
+    monkeypatch.setattr(lips, "run", run)
     return state
 
 
@@ -222,7 +265,7 @@ def test_character_without_voice_does_not_count():
     assert c["missing"] == ["ses"]
 
 
-def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_media):
+def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_media, fake_ltx, fake_lips):
     character = make_character()
     assert character["missing"] == []
     wf = complete_workflow(character["id"], str(tmp_path))
@@ -344,7 +387,19 @@ def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_med
     # 15 sn'lik workflow, iki kısa replik: her sahne 7.5 sn'ye uzar, video seçilen süreyi tutar.
     assert len(final.clips) == 2 and final.starts == [0, 7.5]
     assert final.total == 15
-    assert fake_media["clips"][0][1:] == (7.5 + media.XFADE, "zoom_in", 1080, 1920)
+    # İki sahne de "video": LTX istemleri tek Gemini çağrısıyla yazıldı, kamera hareketi kullanılmadı.
+    assert fake_media["clips"] == []
+    assert [c[0] for c in fake_ltx["clips"]] == ["motion 0", "motion 1"]
+    assert fake_ltx["clips"][0][2:] == (7.5 + media.XFADE, "9:16", "sahne_01.mp4", (1080, 1920))
+    ltx_call = next(c for c in fake_gemini if "LTX-Video" in c["system"])
+    assert [s["speaking_character"] for s in json.loads(ltx_call["prompt"])["scenes"]] == ["Ada", ""]
+    assert [s["video_prompt"] for s in v["scenes"]] == ["motion 0", "motion 1"]
+    # Ağız yalnızca ekranda konuşan karakterde oynar; 3D stilde sese göre ağız hareketi.
+    (lip_items,) = fake_lips["batches"]
+    assert [(i["id"], i["mode"]) for i in lip_items] == [(v["scenes"][0]["id"], "mouth")]
+    assert lip_items[0]["audio_start"] == media.LEAD and lip_items[0]["video"].endswith("sahne_01.mp4")
+    assert [s["lip_status"] for s in v["scenes"]] == ["tamam", ""]
+    assert final.clips[0].name == "sahne_01_dudak.mp4" and final.clips[1].name == "sahne_02.mp4"
 
     out = Path(v["output_path"])
     assert out.parent.name == "cocuk-masallari" and out.name.endswith("_paylasmayi-ogrenen-ayi")
@@ -354,7 +409,8 @@ def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_med
     text_out = (out / "senaryo.txt").read_text(encoding="utf-8")
     assert "Ayı paylaşıyor" in text_out and 'Ada: "Hello!"' in text_out
     assert "Hello!" in (out / "altyazi.srt").read_text(encoding="utf-8")
-    assert "Paylaşan ayı" in (out / "baslik_aciklama.txt").read_text(encoding="utf-8")
+    publish = (out / "baslik_aciklama.txt").read_text(encoding="utf-8")
+    assert "Paylaşan ayı" in publish and publish.rstrip().endswith(worker.AI_NOTICE["en"])
     assert client.get(f"/api/videos/{video['id']}/output/final.mp4").content == b"final"
     assert client.get(f"/api/videos/{video['id']}/output/..%2Fsecret").status_code == 404
 
@@ -449,7 +505,7 @@ def test_bulk_topics_each_get_their_own_story(tmp_path: Path, fake_gemini):
     assert statuses == {"hikaye_onayi"}
 
 
-def test_paused_job_resumes_from_remaining_line_and_clip(tmp_path: Path, fake_gemini, fake_voice, fake_media):
+def test_paused_job_resumes_from_remaining_line_and_clip(tmp_path: Path, fake_gemini, fake_voice, fake_media, fake_ltx):
     character = make_character("Bora")
     wf = complete_workflow(character["id"], str(tmp_path), narrator_mode="ayri", narrator_character_id=None)
     client.post(f"/api/workflows/{wf['id']}/narrator-voice", files={"file": ("anlatici.wav", WAV, "audio/wav")})
@@ -473,15 +529,18 @@ def test_paused_job_resumes_from_remaining_line_and_clip(tmp_path: Path, fake_ge
     second = fake_voice["batches"][-1][1]["items"]
     assert [i["id"] for i in second] == [s["id"] for s in lines[1:]]
     worker.tick()  # altyazı
+    worker.tick()  # video sahnelerinin LTX istemleri
     worker.tick()  # ilk klip
     client.post(f"/api/videos/{vid}/pause")
     worker.tick()
-    assert len(fake_media["clips"]) == 1
+    assert len(fake_media["clips"]) + len(fake_ltx["clips"]) == 1
 
     client.post(f"/api/videos/{vid}/resume")
     v = produce(vid)
     assert v["status"] == "tamamlandi"
-    assert len(fake_media["clips"]) == len(v["scenes"])
+    assert len(fake_media["clips"]) + len(fake_ltx["clips"]) == len(v["scenes"])
+    kinds = [s["kind"] for s in v["scenes"]]
+    assert len(fake_ltx["clips"]) == kinds.count("video") and len(fake_media["clips"]) == kinds.count("kamera")
     # Ayrı anlatıcı modunda karakter satırı karakter sesiyle, anlatıcı satırı anlatıcı sesiyle okunur.
     voices = {i["id"]: i["voice"] for c, p in fake_voice["batches"] if c == "tts" for i in p["items"]}
     by_speaker = {s["speaker_character_id"]: voices[s["id"]] for s in lines}
@@ -502,6 +561,112 @@ def test_voice_error_marks_video_and_resume_retries(tmp_path: Path, fake_gemini,
     fake_voice["fail_ids"] = set()
     assert client.post(f"/api/videos/{vid}/resume").json()["status"] == "kuyrukta"
     assert produce(vid)["status"] == "tamamlandi"
+
+
+def test_video_scenes_lip_sync_and_missing_ltx(tmp_path: Path, fake_gemini, fake_ltx, fake_lips, fake_media):
+    character = make_character("Deniz")
+    wf = complete_workflow(character["id"], str(tmp_path), style="gercekci", scene_mode="tam", duration_sec=30)
+    vid = ready_video(wf["id"], "Fener")
+    scenes = client.get(f"/api/videos/{vid}").json()["scenes"]
+    talking = [s for s in scenes if s["speaker_character_id"] and s["line"]]
+    assert len(talking) >= 2 and all(s["kind"] == "video" for s in scenes)
+
+    # LTX kurulu değilse iş anlaşılır hatayla durur; kurulunca kaldığı yerden devam eder.
+    fake_ltx["missing"] = True
+    client.post(f"/api/videos/{vid}/start")
+    v = produce(vid)
+    assert v["status"] == "hata" and "LTX-Video" in v["error"]
+    fake_ltx["missing"] = False
+
+    # Dudak motoru bir sahnede hata verir: iş durur, klipler yeniden üretilmez.
+    fake_lips["fail_ids"] = {talking[0]["id"]}
+    fake_lips["no_face"] = {talking[1]["id"]}
+    client.post(f"/api/videos/{vid}/resume")
+    v = produce(vid)
+    assert v["status"] == "hata" and "Dudak senkronu" in v["error"] and v["stage"] == "dudak"
+    clips_before = len(fake_ltx["clips"])
+    assert clips_before == len(scenes) and fake_media["clips"] == []
+
+    fake_lips["fail_ids"] = set()
+    client.post(f"/api/videos/{vid}/resume")
+    v = produce(vid)
+    assert v["status"] == "tamamlandi" and len(fake_ltx["clips"]) == clips_before
+    assert all(i["mode"] == "musetalk" for batch in fake_lips["batches"] for i in batch)
+    # İkinci denemede yalnızca bitmemiş sahne gider; yüz bulunamayan sahne atlanır ve not düşülür.
+    assert [i["id"] for i in fake_lips["batches"][-1]] == [talking[0]["id"]]
+    by_id = {s["id"]: s for s in v["scenes"]}
+    assert by_id[talking[0]["id"]]["lip_status"] == "tamam"
+    assert by_id[talking[0]["id"]]["clip_path"].endswith("_dudak.mp4")
+    skipped = by_id[talking[1]["id"]]
+    assert skipped["lip_status"] == "atlandi" and "Yüz bulunamadı" in skipped["lip_note"]
+    assert skipped["clip_path"].endswith(".mp4") and not skipped["clip_path"].endswith("_dudak.mp4")
+    assert all(s["lip_status"] == "" for s in v["scenes"] if s["id"] not in {t["id"] for t in talking})
+    publish = (Path(v["output_path"]) / "baslik_aciklama.txt").read_text(encoding="utf-8")
+    assert publish.count(worker.AI_NOTICE["en"]) == 1
+
+
+def test_ltx_plan_and_workflow():
+    assert video_gen.frames_for(7.75) == [193]
+    assert video_gen.frames_for(3.0) == [73]
+    plan = video_gen.frames_for(10.0)
+    assert plan == [121, 121] and sum(plan) - (len(plan) - 1) >= 10.0 * video_gen.GEN_FPS
+    assert all((f - 1) % 8 == 0 and f <= video_gen.MAX_FRAMES for f in video_gen.frames_for(31.3))
+    assert video_gen.size_for("16:9") == video_gen.SIZES["16:9"] and video_gen.size_for("?") == video_gen.SIZES["9:16"]
+    w, h = video_gen.SIZES["9:16"]
+    assert w % 32 == 0 and h % 32 == 0 and w < h
+    flow = video_gen.build_workflow("a girl waves", "img.png", w, h, 97, 7)
+    assert flow["ckpt"]["inputs"]["ckpt_name"] == comfy.LTX_CHECKPOINT
+    assert flow["te"]["inputs"] == {"clip_name": comfy.LTX_TEXT_ENCODER, "type": "ltxv", "device": "default"}
+    assert flow["i2v"]["inputs"]["length"] == 97 and flow["sample"]["inputs"]["noise_seed"] == 7
+    assert flow["sample"]["inputs"]["cfg"] == 1.0 and flow["save"]["inputs"]["format"] == "mp4"
+    for node in flow.values():
+        for value in node["inputs"].values():
+            if isinstance(value, list):
+                assert value[0] in flow
+
+    from app.models import Scene, Workflow
+    from app.validation import estimate_minutes
+
+    full = estimate_minutes(Workflow(duration_sec=30, scene_mode="tam", style="gercekci"))
+    mixed = estimate_minutes(Workflow(duration_sec=30, scene_mode="karma", style="3d"))
+    assert full > mixed > 0
+    still = [Scene(video_id=1, order=i, kind="kamera", line="") for i in range(4)]
+    assert estimate_minutes(Workflow(duration_sec=30, scene_mode="karma"), still) < mixed
+
+
+@pytest.mark.skipif(not (media.tool() and media.tool("ffprobe")), reason="FFmpeg yok")
+def test_real_ffmpeg_ltx_segments_are_chained_and_fitted(tmp_path: Path, monkeypatch):
+    """Gerçek FFmpeg: iki LTX parçası (sahte) son kareden zincirlenir, final boyuta ve süreye uydurulur."""
+    monkeypatch.undo()
+    image = tmp_path / "scene.png"
+    media.run(["-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=1", "-frames:v", "1", str(image)])
+    calls = []
+
+    def render_segment(start, prompt, width, height, frames, seed, should_stop):
+        calls.append((start.name, frames, seed))
+        seg = tmp_path / f"raw{len(calls)}.mp4"
+        media.run(["-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate={video_gen.GEN_FPS}",
+                   "-frames:v", str(frames), "-pix_fmt", "yuv420p", str(seg)])
+        return seg.read_bytes()
+
+    monkeypatch.setattr(video_gen, "render_segment", render_segment)
+    work = tmp_path / "work"
+    work.mkdir()
+    out = tmp_path / "sahne_01.mp4"
+    video_gen.make_clip(image, "waves", 5, 10.0, "9:16", out, (540, 960), work)
+    assert [c[1:] for c in calls] == [(121, 5), (121, 6)]
+    assert calls[0][0] == "scene.png" and calls[1][0].endswith("_son.png")
+    assert media.probe_duration(out) == pytest.approx(10.0, abs=0.05)
+    probe = subprocess.run(
+        [media.tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate",
+         "-of", "csv=p=0", str(out)],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert probe.strip() == "540,960,30/1"
+
+    # Biten parçalar yeniden üretilmez (iş kesilip devam ettiğinde).
+    video_gen.make_clip(image, "waves", 5, 10.0, "9:16", out, (540, 960), work)
+    assert len(calls) == 2
 
 
 def test_subtitles_keep_script_words_when_whisper_mishears():

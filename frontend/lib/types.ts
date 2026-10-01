@@ -32,7 +32,7 @@ export type MusicTrack = {
 
 export type VoiceStatus = {
   installed: boolean;
-  models: { tts: boolean; whisper: boolean };
+  models: { tts: boolean; whisper: boolean; musetalk: boolean; musetalk_vae: boolean; musetalk_audio: boolean; face: boolean };
   ffmpeg: boolean;
 };
 
@@ -87,7 +87,7 @@ export type Candidate = {
 
 export type EngineStatus = {
   installed: boolean;
-  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean };
+  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean; ltxv: boolean };
   running: boolean;
   started_here: boolean;
   ipadapter_node: boolean | null;
@@ -121,6 +121,10 @@ export type Scene = SceneFields & {
   words_json: string;
   clip_path: string | null;
   clip_duration: number;
+  video_prompt: string;
+  /** "": konuşan karakter yok · bekliyor · tamam · atlandi (yüz bulunamadı) */
+  lip_status: "" | "bekliyor" | "tamam" | "atlandi";
+  lip_note: string;
 };
 
 export type Video = {

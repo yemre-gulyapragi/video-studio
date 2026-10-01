@@ -85,7 +85,7 @@ class Video(SQLModel, table=True):
     music_path: Optional[str] = None
     music_approved: bool = False
     publish_text: str = ""  # baslik_aciklama.txt
-    stage: str = ""  # üretim aşaması: ses | altyazi | klip | birlestirme
+    stage: str = ""  # üretim aşaması: ses | altyazi | klip | dudak | birlestirme
     duration_sec: float = 0.0  # final videonun süresi
     worker: str = "laptop"
     progress: float = 0.0
@@ -122,6 +122,10 @@ class Scene(SQLModel, table=True):
     clip_path: Optional[str] = None
     clip_duration: float = 0.0
     status: str = "bekliyor"  # bekliyor | tamamlandi (klibi hazır)
+    video_prompt: str = ""  # LTX-Video'ya giden İngilizce hareket istemi ("video" sahneleri)
+    # "": gerekmez | bekliyor | tamam | atlandi (yüz bulunamadı; klip olduğu gibi kalır)
+    lip_status: str = ""
+    lip_note: str = ""
 
 
 class MusicTrack(SQLModel, table=True):

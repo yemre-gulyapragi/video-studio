@@ -16,9 +16,20 @@ const MODELS = [
   { job: "Yüz / karakter benzerliği", model: "IP-Adapter Plus SDXL + CLIP ViT-H", license: "Apache 2.0 · MIT", phase: 3 },
   { job: "Seslendirme ve ses klonlama", model: "Chatterbox Multilingual 0.1.7", license: "MIT (1 Ekim 2026 doğrulandı)", phase: 4 },
   { job: "Altyazı zamanlaması", model: "faster-whisper + Whisper large-v3-turbo", license: "MIT · MIT", phase: 4 },
-  { job: "Görselden video", model: "LTX-Video (FramePack yedek)", license: "Sürüme göre doğrulanacak", phase: 5 },
-  { job: "Dudak senkronu (gerçekçi)", model: "LatentSync veya MuseTalk", license: "Kurulumda doğrulanacak", phase: 5 },
-  { job: "Ağız hareketi (anime / 3D)", model: "Kendi kodumuz", license: "Lisans gerekmez", phase: 5 },
+  {
+    job: "Görselden video",
+    model: "LTX-Video 2B 0.9.8 distilled (fp8) + T5-XXL fp8",
+    license: "LTXV Open Weights 0.X: yıllık geliri 10 M$ altına ticari serbest, yapay zeka beyanı zorunlu · Apache 2.0",
+    phase: 5,
+  },
+  {
+    job: "Dudak senkronu (gerçekçi)",
+    model: "MuseTalk 1.5 + sd-vae-ft-mse + whisper-tiny",
+    license: "MIT · MIT · Apache 2.0 (LatentSync InsightFace istediği için seçilmedi)",
+    phase: 5,
+  },
+  { job: "Yüz bulma ve takip", model: "YuNet (OpenCV Zoo)", license: "MIT", phase: 5 },
+  { job: "Ağız hareketi (anime / 3D)", model: "Kendi kodumuz (sese göre çene açma)", license: "Lisans gerekmez", phase: 5 },
   { job: "Birleştirme, kamera hareketi", model: "FFmpeg", license: "LGPL / GPL · ayrı program", phase: 4 },
   { job: "Bulut video (elle gönderim)", model: "Wan (RunPod üzerinde)", license: "Apache 2.0", phase: 7 },
 ];
@@ -77,13 +88,14 @@ function EngineCard() {
             <Check ok={engine.models.sdxl} label="SDXL" />
             <Check ok={engine.models.lightning} label="Lightning" />
             <Check ok={engine.models.ipadapter} label="IP-Adapter" />
+            <Check ok={engine.models.ltxv} label="LTX-Video" />
             <Check ok={engine.running} label={engine.running ? "çalışıyor" : "kapalı (ilk işte açılır)"} />
             {engine.running && <Check ok={engine.ipadapter_node} label="IP-Adapter düğümü" />}
           </div>
-          {!engine.installed && (
+          {(!engine.installed || !engine.models.ltxv) && (
             <p className="text-xs text-slate-500">
-              Kurulum: proje klasöründe <code>.venv\Scripts\python.exe scripts\comfyui_kur.py</code> (yaklaşık 12 GB indirir, kaldığı yerden
-              devam eder).
+              Kurulum: proje klasöründe <code>.venv\Scripts\python.exe scripts\comfyui_kur.py</code> (yaklaşık 22 GB indirir, kaldığı yerden
+              devam eder). LTX-Video yoksa yalnızca &quot;kamera&quot; sahneleri üretilebilir.
             </p>
           )}
         </>
@@ -97,7 +109,7 @@ function VoiceCard() {
   const { data: v } = useLoad<VoiceStatus>("/api/engine/voice", 10000);
   return (
     <Card className="mb-6 flex flex-col gap-3">
-      <div className="text-sm font-medium">Ses motoru (Chatterbox + faster-whisper) ve FFmpeg</div>
+      <div className="text-sm font-medium">Ses ve dudak motoru (Chatterbox, faster-whisper, MuseTalk) ve FFmpeg</div>
       {!v ? (
         <p className="text-sm text-slate-400">Kontrol ediliyor...</p>
       ) : (
@@ -106,12 +118,17 @@ function VoiceCard() {
             <Check ok={v.installed} label="Ses ortamı kurulu" />
             <Check ok={v.models.tts} label="Chatterbox Multilingual" />
             <Check ok={v.models.whisper} label="Whisper large-v3-turbo" />
+            <Check
+              ok={v.models.musetalk && v.models.musetalk_vae && v.models.musetalk_audio}
+              label="MuseTalk 1.5"
+            />
+            <Check ok={v.models.face} label="YuNet yüz bulucu" />
             <Check ok={v.ffmpeg} label="FFmpeg" />
           </div>
           <p className="text-xs text-slate-500">
-            {v.installed && v.models.tts && v.models.whisper && v.ffmpeg
+            {v.installed && Object.values(v.models).every(Boolean) && v.ffmpeg
               ? "Üretimde her aşama için açılır, iş bitince kapanır; ekran kartı belleğini ComfyUI ile sırayla kullanır."
-              : "Kurulum: proje klasöründe .venv\\Scripts\\python.exe scripts\\ses_kur.py (yaklaşık 8 GB, kaldığı yerden devam eder)."}
+              : "Kurulum: proje klasöründe .venv\\Scripts\\python.exe scripts\\ses_kur.py (yaklaşık 12 GB, kaldığı yerden devam eder)."}
           </p>
         </>
       )}

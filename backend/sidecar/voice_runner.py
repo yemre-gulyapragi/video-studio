@@ -76,6 +76,7 @@ def cmd_download() -> None:
             target = folder / name
             if target.exists() and target.stat().st_size == size:
                 continue
+            target.parent.mkdir(parents=True, exist_ok=True)
             fetch(f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}", target, size)
     log("modeller hazır")
 

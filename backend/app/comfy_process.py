@@ -38,6 +38,8 @@ def model_status() -> dict[str, bool]:
         "ipadapter": (MODELS / "ipadapter" / comfy.IPADAPTER_MODEL).exists()
         and (MODELS / "clip_vision" / comfy.CLIP_VISION).exists()
         and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI_IPAdapter_plus").exists(),
+        "ltxv": (MODELS / "checkpoints" / comfy.LTX_CHECKPOINT).exists()
+        and (MODELS / "text_encoders" / comfy.LTX_TEXT_ENCODER).exists(),
     }
 
 
