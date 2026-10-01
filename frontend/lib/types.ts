@@ -1,0 +1,99 @@
+export type Missing = { field: string; label: string };
+
+export type Option<T = string> = { value: T; label: string };
+
+export type Options = {
+  platforms: (Option & { aspect: string; resolution: string })[];
+  durations: Option<number>[];
+  languages: Option[];
+  styles: Option[];
+  content_types: Option[];
+  narrator_modes: Option[];
+  subtitle_styles: Option[];
+  scene_modes: Option[];
+  story_modes: Option[];
+  video_statuses: Option[];
+};
+
+export type Workflow = {
+  id: number;
+  name: string;
+  platform: string | null;
+  duration_sec: number | null;
+  language: string | null;
+  style: string | null;
+  custom_style: string;
+  content_type: string | null;
+  narrator_mode: string | null;
+  narrator_character_id: number | null;
+  narrator_voice_path: string | null;
+  subtitle_style: string | null;
+  general_prompt: string;
+  scene_mode: string;
+  output_dir: string;
+  character_ids: number[];
+  character_names: string[];
+  missing: Missing[];
+  est_minutes: number;
+  video_count: number;
+};
+
+export type Character = {
+  id: number;
+  name: string;
+  personality: string;
+  description: string;
+  creation_method: "foto" | "tarif";
+  voice_path: string | null;
+  lora_path: string | null;
+  images: { id: number; path: string }[];
+  workflow_ids: number[];
+  missing: string[];
+};
+
+export type Scene = {
+  id: number;
+  order: number;
+  description: string;
+  kind: "video" | "kamera";
+  status: "bekliyor" | "tamamlandi";
+};
+
+export type Video = {
+  id: number;
+  workflow_id: number;
+  workflow_name: string;
+  topic: string;
+  story_mode: string | null;
+  manual_story: string;
+  script: string;
+  status: string;
+  status_label: string;
+  music_brief: string;
+  music_path: string | null;
+  music_approved: boolean;
+  worker: string;
+  progress: number;
+  est_minutes: number;
+  est_cost_tl: number;
+  output_path: string;
+  error: string;
+  missing: Missing[];
+  created_at: string;
+  scenes?: Scene[];
+};
+
+export type Dashboard = {
+  status_counts: Record<string, number>;
+  waiting_approval: number;
+  in_queue: number;
+  paused: number;
+  done: number;
+  month_cloud_cost_tl: number;
+  workers: { kind: string; status: string; last_seen: string }[];
+};
+
+export type SettingsView = {
+  values: Record<string, string>;
+  secret_set: Record<string, boolean>;
+};

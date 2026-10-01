@@ -1,0 +1,60 @@
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlmodel import Session, select
+
+from app.db import get_session
+from app.models import Setting
+
+router = APIRouter(prefix="/api/settings", tags=["ayarlar"])
+
+SECRET_KEYS = {"gemini_api_key", "runpod_api_key", "telegram_bot_token"}
+
+DEFAULTS = {
+    "gemini_api_key": "",
+    "comfyui_url": "http://127.0.0.1:8188",
+    "runpod_api_key": "",
+    "telegram_bot_token": "",
+    "telegram_chat_id": "",
+    "default_output_dir": "",
+    "background_mode": "false",
+    "shutdown_when_done": "false",
+    "stop_at_time": "",
+    "thermal_break_every": "5",
+    "thermal_break_minutes": "3",
+}
+
+
+class SettingsIn(BaseModel):
+    values: dict[str, str] = {}
+    clear: list[str] = []
+
+
+def read_all(session: Session) -> dict[str, str]:
+    stored = {s.key: s.value for s in session.exec(select(Setting)).all()}
+    return {k: stored.get(k, v) for k, v in DEFAULTS.items()}
+
+
+def public_view(values: dict[str, str]) -> dict:
+    return {
+        "values": {k: ("" if k in SECRET_KEYS else v) for k, v in values.items()},
+        "secret_set": {k: bool(values[k]) for k in SECRET_KEYS},
+    }
+
+
+@router.get("")
+def get_settings(session: Session = Depends(get_session)):
+    return public_view(read_all(session))
+
+
+@router.put("")
+def put_settings(data: SettingsIn, session: Session = Depends(get_session)):
+    updates = {k: v for k, v in data.values.items() if k in DEFAULTS}
+    # Boş gelen gizli anahtar "değiştirme" demektir; silmek için clear kullanılır.
+    updates = {k: v for k, v in updates.items() if not (k in SECRET_KEYS and v == "")}
+    updates.update({k: "" for k in data.clear if k in SECRET_KEYS})
+    for key, value in updates.items():
+        row = session.get(Setting, key) or Setting(key=key)
+        row.value = value.strip()
+        session.add(row)
+    session.commit()
+    return public_view(read_all(session))

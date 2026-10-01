@@ -1,0 +1,41 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from app import worker
+from app.db import ROOT_DIR, UPLOAD_DIR, init_db
+from app.routers import characters, dashboard, settings, videos, workflows
+
+FRONTEND_DIR = Path(os.environ.get("VS_FRONTEND_DIR", ROOT_DIR / "frontend" / "out"))
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    task = asyncio.create_task(worker.run_forever())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="Video Studio", lifespan=lifespan)
+
+# Yalnızca geliştirme sırasında Next.js dev sunucusu (3000) için.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+for r in (dashboard, workflows, characters, videos, settings):
+    app.include_router(r.router)
+
+app.mount("/files", StaticFiles(directory=UPLOAD_DIR), name="files")
+
+if FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

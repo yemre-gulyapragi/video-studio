@@ -1,0 +1,88 @@
+"""Workflow seçeneklerinin tek kaynağı. Arayüz bunları /api/options üzerinden okur."""
+
+PLATFORMS = {
+    "reels": {"label": "Instagram Reels", "aspect": "9:16", "resolution": "1080x1920"},
+    "shorts": {"label": "YouTube Shorts", "aspect": "9:16", "resolution": "1080x1920"},
+    "tiktok": {"label": "TikTok", "aspect": "9:16", "resolution": "1080x1920"},
+    "youtube": {"label": "YouTube (uzun video)", "aspect": "16:9", "resolution": "1920x1080"},
+    "ig_post": {"label": "Instagram gönderi", "aspect": "4:5", "resolution": "1080x1350"},
+    "ig_square": {"label": "Instagram kare", "aspect": "1:1", "resolution": "1080x1080"},
+}
+
+DURATIONS = {
+    15: "15 sn",
+    30: "30 sn",
+    45: "45 sn",
+    60: "60 sn",
+    90: "90 sn",
+    180: "3 dk",
+    300: "5 dk",
+    600: "10 dk",
+}
+
+LANGUAGES = {"tr": "Türkçe", "en": "İngilizce"}
+
+STYLES = {
+    "gercekci": "Gerçekçi / Sinematik",
+    "3d": "3D (Pixar tarzı)",
+    "anime": "Anime / 2D",
+    "ozel": "Özel tarz",
+}
+
+CONTENT_TYPES = {
+    "hikaye": "Hikaye / masal / dram",
+    "anlatim": "Anlatımlı içerik",
+    "skec": "Komedi skeçi",
+}
+
+NARRATOR_MODES = {
+    "ayri": "Ayrı anlatıcı sesi",
+    "karakter": "Bir karakter anlatır",
+    "yok": "Anlatıcı yok",
+}
+
+SUBTITLE_STYLES = {
+    "kelime": "Videoya gömülü, kelime kelime vurgulu",
+    "klasik": "Videoya gömülü, klasik alt satır",
+    "srt": "Sadece .srt dosyası",
+}
+
+SCENE_MODES = {
+    "karma": "Karma (konuşma ve aksiyon video, gerisi kamera hareketi)",
+    "tam": "Tam video (her sahne gerçek klip)",
+}
+
+STORY_MODES = {"ai": "Yapay zeka yazar", "manuel": "Kendim yazarım"}
+
+VIDEO_STATUSES = {
+    "hikaye_onayi": "Hikaye onayı bekliyor",
+    "storyboard_onayi": "Storyboard onayı bekliyor",
+    "muzik_bekliyor": "Müzik bekliyor",
+    "hazir": "Kontrol ekranında",
+    "kuyrukta": "Kuyrukta",
+    "uretiliyor": "Üretiliyor",
+    "duraklatildi": "Duraklatıldı",
+    "tamamlandi": "Tamamlandı",
+    "iptal": "İptal edildi",
+    "hata": "Hata",
+}
+
+SECONDS_PER_SCENE = 7
+
+
+def all_options() -> dict:
+    def pairs(d: dict) -> list[dict]:
+        return [{"value": k, "label": v if isinstance(v, str) else v["label"]} for k, v in d.items()]
+
+    return {
+        "platforms": [{"value": k, **v} for k, v in PLATFORMS.items()],
+        "durations": [{"value": k, "label": v} for k, v in DURATIONS.items()],
+        "languages": pairs(LANGUAGES),
+        "styles": pairs(STYLES),
+        "content_types": pairs(CONTENT_TYPES),
+        "narrator_modes": pairs(NARRATOR_MODES),
+        "subtitle_styles": pairs(SUBTITLE_STYLES),
+        "scene_modes": pairs(SCENE_MODES),
+        "story_modes": pairs(STORY_MODES),
+        "video_statuses": pairs(VIDEO_STATUSES),
+    }

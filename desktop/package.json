@@ -1,0 +1,14 @@
+{
+  "name": "video-studio-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Video Studio masaüstü kabuğu",
+  "main": "main.js",
+  "scripts": {
+    "postinstall": "install-electron",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^44.5.1"
+  }
+}

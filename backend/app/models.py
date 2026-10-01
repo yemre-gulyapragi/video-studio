@@ -1,0 +1,118 @@
+from datetime import datetime
+from typing import Optional
+
+from sqlmodel import Field, SQLModel
+
+
+def now() -> datetime:
+    return datetime.now().astimezone()
+
+
+class WorkflowCharacter(SQLModel, table=True):
+    workflow_id: int = Field(foreign_key="workflow.id", primary_key=True)
+    character_id: int = Field(foreign_key="character.id", primary_key=True)
+
+
+class Workflow(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = ""
+    platform: Optional[str] = None
+    duration_sec: Optional[int] = None
+    language: Optional[str] = None
+    style: Optional[str] = None
+    custom_style: str = ""
+    content_type: Optional[str] = None
+    narrator_mode: Optional[str] = None
+    narrator_character_id: Optional[int] = Field(default=None, foreign_key="character.id")
+    narrator_voice_path: Optional[str] = None
+    subtitle_style: Optional[str] = None
+    general_prompt: str = ""
+    scene_mode: str = "karma"
+    output_dir: str = ""
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class Character(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = ""
+    personality: str = ""
+    description: str = ""
+    creation_method: str = "foto"  # foto | tarif
+    voice_path: Optional[str] = None
+    lora_path: Optional[str] = None
+    created_at: datetime = Field(default_factory=now)
+
+
+class CharacterImage(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    character_id: int = Field(foreign_key="character.id", index=True)
+    path: str
+
+
+class Video(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    workflow_id: int = Field(foreign_key="workflow.id", index=True)
+    topic: str = ""
+    story_mode: Optional[str] = None
+    manual_story: str = ""
+    script: str = ""
+    status: str = "hikaye_onayi"
+    music_brief: str = ""
+    music_path: Optional[str] = None
+    music_approved: bool = False
+    worker: str = "laptop"
+    progress: float = 0.0
+    est_minutes: int = 0
+    est_cost_tl: float = 0.0
+    actual_cost_tl: float = 0.0
+    output_path: str = ""
+    error: str = ""
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class Scene(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    video_id: int = Field(foreign_key="video.id", index=True)
+    order: int = 0
+    description: str = ""
+    speaker_character_id: Optional[int] = Field(default=None, foreign_key="character.id")
+    line: str = ""
+    emotion: str = ""
+    camera: str = ""
+    kind: str = "kamera"  # video | kamera
+    image_path: Optional[str] = None
+    audio_path: Optional[str] = None
+    clip_path: Optional[str] = None
+    status: str = "bekliyor"  # bekliyor | tamamlandi
+
+
+class MusicTrack(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    path: str
+    title: str = ""
+    mood: str = ""
+    tempo: str = ""
+    genre: str = ""
+
+
+class Worker(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kind: str  # laptop | runpod
+    status: str = "bosta"  # aktif | bosta | kapali
+    last_seen: datetime = Field(default_factory=now)
+
+
+class Expense(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    video_id: Optional[int] = Field(default=None, foreign_key="video.id")
+    worker: str = "runpod"
+    seconds: int = 0
+    amount_tl: float = 0.0
+    created_at: datetime = Field(default_factory=now)
+
+
+class Setting(SQLModel, table=True):
+    key: str = Field(primary_key=True)
+    value: str = ""
