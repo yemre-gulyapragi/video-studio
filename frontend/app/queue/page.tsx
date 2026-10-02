@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import PowerBanner from "@/components/PowerBanner";
 import { Button, Card, ErrorText, PageHeader, Progress, StatusBadge } from "@/components/ui";
 import { api, formatMinutes } from "@/lib/api";
 import type { Video } from "@/lib/types";
@@ -10,7 +11,7 @@ import { useLoad } from "@/lib/useLoad";
 const GROUPS = [
   { title: "Bulutta", statuses: ["buluta_gonderildi"] },
   { title: "Üretimde ve kuyrukta", statuses: ["uretiliyor", "kuyrukta"] },
-  { title: "Duraklatılan", statuses: ["duraklatildi"] },
+  { title: "Duraklatılan ve yarım kalan", statuses: ["duraklatildi", "yarim_kaldi"] },
   { title: "Hikayesi yazılan", statuses: ["hikaye_yaziliyor", "hikaye_hatasi"] },
   { title: "Görselleri çizilen", statuses: ["gorsel_uretiliyor", "gorsel_hatasi"] },
   { title: "Onay bekleyen", statuses: ["hikaye_onayi", "storyboard_onayi", "muzik_bekliyor", "hazir"] },
@@ -34,6 +35,7 @@ export default function QueuePage() {
   return (
     <>
       <PageHeader title="Üretim Kuyruğu" />
+      <PowerBanner onChange={() => void reload()} />
       <ErrorText error={error} />
       <div className="mt-2 flex flex-col gap-6">
         {GROUPS.map((g) => {
@@ -54,7 +56,7 @@ export default function QueuePage() {
                         {v.worker === "runpod" ? ` · ${v.est_cost_tl.toFixed(2)} TL` : ""}
                       </div>
                     </Link>
-                    {["uretiliyor", "kuyrukta", "buluta_gonderildi", "duraklatildi"].includes(v.status) && (
+                    {["uretiliyor", "kuyrukta", "buluta_gonderildi", "duraklatildi", "yarim_kaldi"].includes(v.status) && (
                       <div className="w-40">
                         <Progress value={v.progress} />
                       </div>
@@ -66,10 +68,10 @@ export default function QueuePage() {
                           Duraklat
                         </Button>
                       )}
-                      {v.status === "duraklatildi" && (
+                      {["duraklatildi", "yarim_kaldi"].includes(v.status) && (
                         <Button onClick={() => act(`/api/videos/${v.id}/resume`)}>Devam et</Button>
                       )}
-                      {["uretiliyor", "kuyrukta", "buluta_gonderildi", "duraklatildi"].includes(v.status) && (
+                      {["uretiliyor", "kuyrukta", "buluta_gonderildi", "duraklatildi", "yarim_kaldi"].includes(v.status) && (
                         <Button variant="danger" onClick={() => act(`/api/videos/${v.id}/cancel`)}>
                           İptal
                         </Button>

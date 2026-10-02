@@ -6,8 +6,9 @@ Aşamalar (6 GB'ta aynı anda tek model, aşama aşama):
   3. klip        "video" sahneleri LTX-Video ile (ComfyUI), "kamera" sahneleri FFmpeg kamera hareketiyle
   4. dudak       karakterin konuştuğu sahneler: gerçekçide MuseTalk, anime/3D'de sese göre ağız aç-kapa
   5. birlestirme geçişler, ses izi, müzik (konuşmada kısılır), altyazı, çıktı klasörü
-Her replik, klip parçası ve dudak klibi bittiği anda diske yazılır. Duraklatılan, iptal edilen
-veya kapanan iş, uygulama açılınca kalan parçadan devam eder.
+Her replik, klip parçası ve dudak klibi bittiği anda diske yazılır. Duraklatılan veya iptal
+edilen iş kalan parçadan devam eder. Uygulama kapanırken üretimde olan iş "yarım kaldı" olur;
+açılışta kullanıcıya sorulur. Her adımdan önce güç yönetimine (power) sorulur.
 """
 
 import asyncio
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import comfy, comfy_process, lips, media, options, subtitles, video_gen, voice
+from app import comfy, comfy_process, gpu, lips, media, options, power, subtitles, video_gen, voice
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
@@ -56,10 +57,10 @@ def ensure_laptop_worker(session: Session) -> Worker:
 
 
 def recover_interrupted() -> None:
-    """Uygulama kapanırken üretimde kalan işler kuyruğa döner ve kalan parçadan devam eder."""
+    """Uygulama kapanırken üretimde kalan laptop işi "yarım kaldı" olur; devamı kullanıcıya sorulur."""
     with Session(engine) as session:
-        for v in session.exec(select(Video).where(Video.status == "uretiliyor")):
-            v.status = "kuyrukta"
+        for v in session.exec(select(Video).where(Video.status == "uretiliyor", Video.worker == "laptop")):
+            v.status = "yarim_kaldi"
             session.add(v)
         worker = ensure_laptop_worker(session)
         worker.status = "bosta"
@@ -151,6 +152,8 @@ class Job:
         return v, wf, scenes
 
     def stopped(self) -> bool:
+        if power.interrupt():
+            return True
         with Session(engine) as session:
             v = session.get(Video, self.id)
             return not v or v.status != "uretiliyor"
@@ -301,6 +304,7 @@ class Job:
             clip_path=out.relative_to(UPLOAD_DIR).as_posix(), clip_duration=slot.clip, status="tamamlandi",
             lip_status="bekliyor" if talking else "", lip_note="",
         )
+        power.clip_done(kind)
 
     def lip_sync(self, session: Session, wf: Workflow, talking: list[Scene]) -> None:
         folder = self.work_dir("klipler")
@@ -448,9 +452,27 @@ def fail(video_id: int, message: str) -> None:
             session.commit()
 
 
+LAPTOP_ACTIVE = ("kuyrukta", "uretiliyor")
+
+
 def tick() -> bool:
     with Session(engine) as session:
+        settings = read_all(session)
         worker = ensure_laptop_worker(session)
+        has_work = session.exec(
+            select(Video).where(Video.status.in_(LAPTOP_ACTIVE), Video.worker == "laptop")
+        ).first() is not None
+        reason = power.hold(settings, has_work)
+        worker.last_seen = now()
+        if reason:
+            worker.status = "beklemede"
+            session.add(worker)
+            session.commit()
+            if reason == "oyun" and not power.gpu_released():
+                gpu.release_all()
+                power.gpu_released(True)
+            return False
+        power.gpu_released(False)
         # Buluta gönderilen iş bu işçinin kuyruğuna girmez. Yarısı laptopta, yarısı bulutta üretilmez.
         v = session.exec(
             select(Video).where(Video.status == "uretiliyor", Video.worker == "laptop")
@@ -464,13 +486,18 @@ def tick() -> bool:
             if v:
                 v.status, v.error = "uretiliyor", ""
                 session.add(v)
-        worker.last_seen = now()
         worker.status = "aktif" if v else "bosta"
         session.add(worker)
         session.commit()
         video_id = v.id if v else None
+        if video_id is None:
+            cloud_pending = session.exec(select(Video).where(Video.status == "buluta_gonderildi")).first()
+            if not cloud_pending:
+                power.queue_finished(settings)
     if video_id is None:
         return False
+    comfy_process.lower_priority()
+    power.mark_worked()
     try:
         Job(video_id).step()
     except Stopped:
@@ -483,12 +510,24 @@ def tick() -> bool:
     return True
 
 
+def awake_needed() -> bool:
+    """Laptop üretiyorsa veya bulut sonucu inecekse Windows uykuya geçmesin."""
+    with Session(engine) as session:
+        return session.exec(
+            select(Video).where(Video.status.in_((*LAPTOP_ACTIVE, "buluta_gonderildi")))
+        ).first() is not None
+
+
 async def run_forever() -> None:
     recover_interrupted()
-    while True:
-        worked = False
-        try:
-            worked = await asyncio.to_thread(tick)
-        except Exception:
-            log.exception("İşçi adımı başarısız")
-        await asyncio.sleep(0 if worked else TICK_SECONDS)
+    try:
+        while True:
+            worked = False
+            try:
+                worked = await asyncio.to_thread(tick)
+                power.keep_awake(await asyncio.to_thread(awake_needed) and power.status()["hold"] != "kapanis")
+            except Exception:
+                log.exception("İşçi adımı başarısız")
+            await asyncio.sleep(0 if worked else TICK_SECONDS)
+    finally:
+        power.keep_awake(False)

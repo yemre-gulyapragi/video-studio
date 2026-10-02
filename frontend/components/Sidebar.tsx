@@ -34,7 +34,7 @@ export default function Sidebar() {
           {item.label}
         </Link>
       ))}
-      <div className="mt-auto px-3 text-xs text-slate-500">Faz 4 · ses, altyazı, müzik ve birleştirme</div>
+      <div className="mt-auto px-3 text-xs text-slate-500">Faz 7 · güç yönetimi</div>
     </nav>
   );
 }

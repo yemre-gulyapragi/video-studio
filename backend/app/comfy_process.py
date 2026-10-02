@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from app import comfy
+from app import comfy, power
 from app.db import DATA_DIR, ROOT_DIR
 
 log = logging.getLogger("videostudio.comfy")
@@ -69,7 +69,7 @@ def ensure_running(base: str) -> None:
                 cwd=str(PORTABLE),
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                creationflags=power.creationflags(),
             )
     end = time.time() + START_TIMEOUT
     while time.time() < end:
@@ -83,6 +83,12 @@ def ensure_running(base: str) -> None:
 
 def running_here() -> bool:
     return _process is not None and _process.poll() is None
+
+
+def lower_priority() -> None:
+    """Arka plan modu sonradan açıldıysa çalışan ComfyUI'ın önceliği de düşer."""
+    if running_here():
+        power.lower_priority(_process.pid)
 
 
 def stop() -> None:

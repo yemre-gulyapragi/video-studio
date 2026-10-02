@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from app import gpu
+from app import gpu, power
 from app.db import DATA_DIR, ROOT_DIR
 
 log = logging.getLogger("videostudio.voice")
@@ -93,7 +93,7 @@ def run_batch(
         text=True,
         encoding="utf-8",
         errors="replace",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        creationflags=power.creationflags(),
     )
     lines: queue.Queue[str | None] = queue.Queue()
 

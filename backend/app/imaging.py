@@ -12,7 +12,7 @@ import random
 
 from sqlmodel import Session, select
 
-from app import comfy, comfy_process, gemini, gpu, options
+from app import comfy, comfy_process, gemini, gpu, options, power
 from app.db import UPLOAD_DIR, engine
 from app.files import delete_file, save_bytes
 from app.models import Character, CharacterCandidate, CharacterImage, Scene, Video, Workflow, now
@@ -392,6 +392,8 @@ def tick() -> bool:
     global _gpu_used
     with Session(engine) as session:
         job = next_job(session)
+    if job is not None and job[0] != "prompts" and power.busy_app():
+        job = None  # arka plan modunda oyun/ağır uygulama açıkken görsel de beklesin
     if job is None:
         if _gpu_used:
             comfy.free_memory(job_base())

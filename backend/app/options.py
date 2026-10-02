@@ -67,6 +67,7 @@ VIDEO_STATUSES = {
     "uretiliyor": "Üretiliyor",
     "buluta_gonderildi": "Buluta gönderildi",
     "duraklatildi": "Duraklatıldı",
+    "yarim_kaldi": "Yarım kaldı",
     "tamamlandi": "Tamamlandı",
     "iptal": "İptal edildi",
     "hata": "Hata",

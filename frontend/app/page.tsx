@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import PowerBanner from "@/components/PowerBanner";
 import { Card, LinkButton, PageHeader, StatusBadge } from "@/components/ui";
 import type { Dashboard, Video, Workflow } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
+
+const WORKER_LABELS: Record<string, string> = { aktif: "çalışıyor", kapali: "kapalı", beklemede: "beklemede" };
 
 export default function DashboardPage() {
   const { data: summary } = useLoad<Dashboard>("/api/dashboard", 3000);
@@ -21,13 +24,14 @@ export default function DashboardPage() {
   ];
   const laptop = summary?.workers.find((w) => w.kind === "laptop");
   const runpod = summary?.workers.find((w) => w.kind === "runpod");
-  const workerLabel = (status?: string) => (status === "aktif" ? "çalışıyor" : status === "kapali" ? "kapalı" : "boşta");
+  const workerLabel = (status?: string) => WORKER_LABELS[status ?? ""] ?? "boşta";
 
   return (
     <>
       <PageHeader title="Dashboard">
         <LinkButton href="/workflows/edit/">Yeni workflow</LinkButton>
       </PageHeader>
+      <PowerBanner />
 
       <div className="mb-8 grid grid-cols-4 gap-4 xl:grid-cols-7">
         {stats.map((s) => (

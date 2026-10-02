@@ -8,6 +8,7 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import power
 from app.db import ROOT_DIR
 
 FPS = 30
@@ -43,7 +44,7 @@ def run(args: list[str], cwd: Path | None = None) -> None:
         text=True,
         encoding="utf-8",
         errors="replace",
-        creationflags=NO_WINDOW,
+        creationflags=power.creationflags(NO_WINDOW),
     )
     if proc.returncode != 0:
         raise MediaError(f"FFmpeg hatası: {proc.stderr.strip()[-800:]}")

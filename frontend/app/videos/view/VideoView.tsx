@@ -80,7 +80,7 @@ export default function VideoView() {
   const productionState: "done" | "active" | "later" =
     video.status === "tamamlandi"
       ? "done"
-      : ["kuyrukta", "uretiliyor", "buluta_gonderildi", "duraklatildi", "iptal", "hata"].includes(video.status)
+      : ["kuyrukta", "uretiliyor", "buluta_gonderildi", "duraklatildi", "yarim_kaldi", "iptal", "hata"].includes(video.status)
         ? "active"
         : "later";
   const scenes = video.scenes ?? [];

@@ -28,6 +28,8 @@ DEFAULTS = {
     "telegram_chat_id": "",
     "default_output_dir": "",
     "background_mode": "false",
+    # Arka plan modunda açılınca üretimi durduran programlar (tam ekran uygulamalar ayrıca algılanır).
+    "heavy_apps": "blender.exe, Resolve.exe, Adobe Premiere Pro.exe, AfterFX.exe",
     "shutdown_when_done": "false",
     "stop_at_time": "",
     "thermal_break_every": "5",

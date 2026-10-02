@@ -1,5 +1,6 @@
 "use client";
 
+import PowerBanner from "@/components/PowerBanner";
 import { Button, Progress } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Options, Video } from "@/lib/types";
@@ -69,6 +70,7 @@ export default function ProductionStep({
 
   return (
     <>
+      {PRODUCING.has(video.status) && <PowerBanner />}
       <div className="mb-3 flex items-center gap-3">
         <Progress value={video.progress} />
         <span className="w-12 text-right text-sm">{Math.round(video.progress * 100)}%</span>
@@ -134,19 +136,24 @@ export default function ProductionStep({
             Duraklat
           </Button>
         )}
-        {video.status === "duraklatildi" && (
+        {["duraklatildi", "yarim_kaldi"].includes(video.status) && (
           <Button onClick={() => act(() => api.post(`/api/videos/${video.id}/resume`))}>Devam et</Button>
         )}
         {video.status === "hata" && (
           <Button onClick={() => act(() => api.post(`/api/videos/${video.id}/resume`))}>Kaldığı yerden tekrar dene</Button>
         )}
-        {[...PRODUCING, "duraklatildi", "hata"].includes(video.status) && (
+        {[...PRODUCING, "duraklatildi", "yarim_kaldi", "hata"].includes(video.status) && (
           <Button variant="danger" onClick={() => act(() => api.post(`/api/videos/${video.id}/cancel`))}>
             İptal
           </Button>
         )}
       </div>
       {video.error && <p className="mt-2 text-sm text-rose-400">{video.error}</p>}
+      {video.status === "yarim_kaldi" && (
+        <p className="mt-2 text-sm text-amber-300">
+          Uygulama bu iş üretilirken kapanmış. Biten parçalar duruyor; &quot;Devam et&quot; kalan parçadan sürdürür.
+        </p>
+      )}
       <p className="mt-2 text-xs text-slate-500">
         Biten replik, klip parçası ve dudak klibi diske yazılır; duraklatılan veya kapanan iş kaldığı yerden devam eder. &quot;Video&quot;
         sahneleri LTX-Video ile üretilir (laptopta sahne başına 1-2 dakika), &quot;kamera&quot; sahneleri görsel üzerine kamera hareketidir.

@@ -13,6 +13,15 @@ def on_release(name: str, release: Callable[[], None]) -> None:
     _releasers[name] = release
 
 
+def release_all() -> None:
+    """Tüm motorların modellerini boşaltır (oyun açıldığında)."""
+    global _holder
+    with _lock:
+        for release in _releasers.values():
+            release()
+        _holder = None
+
+
 @contextmanager
 def use(name: str):
     global _holder

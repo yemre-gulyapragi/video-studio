@@ -13,7 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
-from app import cloud, comfy, comfy_process, gemini, imaging, lips, media, story, subtitles, telegram_bot, video_gen, voice, worker
+from app import (
+    cloud, comfy, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, video_gen,
+    voice, worker,
+)
 from app.db import UPLOAD_DIR, engine, init_db
 from app.main import app
 
@@ -188,6 +191,20 @@ def fake_lips(monkeypatch):
 
     monkeypatch.setattr(lips, "run", run)
     return state
+
+
+@pytest.fixture(autouse=True)
+def fake_power(monkeypatch):
+    """Gerçek shutdown asla çalışmaz; tam ekran ve program listesi sahte. commands: _run'a gidenler."""
+    state = {"commands": [], "foreground": 0, "programs": set()}
+    power.reset()
+    # Isı molası yalnızca kendi testinde açılır; yoksa çok sahneli testler molaya takılır.
+    client.put("/api/settings", json={"values": {"thermal_break_every": "0"}})
+    monkeypatch.setattr(power, "_run", lambda args: state["commands"].append(args))
+    monkeypatch.setattr(power, "foreground_state", lambda: state["foreground"])
+    monkeypatch.setattr(power, "running_programs", lambda: set(state["programs"]))
+    yield state
+    power.reset()
 
 
 def write_stories() -> None:
@@ -1116,3 +1133,172 @@ def test_telegram_approves_only_story(tmp_path: Path, monkeypatch, fake_gemini):
     peeked = client.post("/api/settings/telegram/discover").json()
     assert peeked["chats"] == [{"id": "555", "name": "Ali"}]
     client.put("/api/settings", json={"clear": ["telegram_bot_token"], "values": {"telegram_chat_id": ""}})
+
+
+POWER_DEFAULTS = {
+    "background_mode": "false",
+    "heavy_apps": "blender.exe, Resolve.exe, Adobe Premiere Pro.exe, AfterFX.exe",
+    "shutdown_when_done": "false",
+    "stop_at_time": "",
+    "thermal_break_every": "0",
+    "thermal_break_minutes": "3",
+}
+
+
+@pytest.fixture
+def power_settings():
+    def apply(**values):
+        client.put("/api/settings", json={"values": values})
+
+    yield apply
+    client.put("/api/settings", json={"values": POWER_DEFAULTS})
+
+
+def started_video(tmp_path: Path, name: str) -> int:
+    character = make_character(name)
+    wf = complete_workflow(character["id"], str(tmp_path))
+    vid = ready_video(wf["id"], f"{name} konusu")
+    assert client.post(f"/api/videos/{vid}/start").json()["status"] == "kuyrukta"
+    return vid
+
+
+def test_interrupted_job_waits_for_user(tmp_path: Path, fake_gemini, fake_voice):
+    vid = started_video(tmp_path, "Yarim")
+    fake_voice["stop_after"] = 1
+    worker.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "uretiliyor"
+
+    worker.recover_interrupted()  # uygulama yeniden açıldı
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "yarim_kaldi" and v["status_label"] == "Yarım kaldı"
+    assert client.get("/api/power").json()["interrupted"] == 1
+    assert client.get("/api/dashboard").json()["interrupted"] == 1
+    worker.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "yarim_kaldi"
+
+    assert client.post("/api/videos/resume-interrupted").json() == {"resumed": 1}
+    assert produce(vid)["status"] == "tamamlandi"
+    lines = [s for s in client.get(f"/api/videos/{vid}").json()["scenes"] if s["line"]]
+    second = [p["items"] for c, p in fake_voice["batches"] if c == "tts"][-1]
+    assert [i["id"] for i in second] == [s["id"] for s in lines[1:]]  # biten replik yeniden seslendirilmedi
+
+
+def test_thermal_break_after_video_clips(tmp_path: Path, fake_gemini, power_settings, monkeypatch):
+    power_settings(thermal_break_every="1", thermal_break_minutes="2")
+    now_s = [1000.0]
+    monkeypatch.setattr(power, "clock", lambda: now_s[0])
+    vid = started_video(tmp_path, "Isi")
+    for _ in range(10):
+        worker.tick()
+        if power.status()["hold"]:
+            break
+    assert power.status()["hold"] == "isi"
+    assert "soğuyor" in client.get("/api/power").json()["hold_text"]
+    done = [s for s in client.get(f"/api/videos/{vid}").json()["scenes"] if s["status"] == "tamamlandi"]
+    assert len([s for s in done if s["kind"] == "video"]) == 1
+    assert worker.tick() is False
+    workers = client.get("/api/dashboard").json()["workers"]
+    assert next(w for w in workers if w["kind"] == "laptop")["status"] == "beklemede"
+
+    now_s[0] += 121
+    assert worker.tick() is True  # mola bitti
+    power_settings(thermal_break_every="0")
+    assert produce(vid)["status"] == "tamamlandi"
+
+
+def test_kamera_clips_do_not_count_for_heat():
+    settings = {"thermal_break_every": "1", "thermal_break_minutes": "2"}
+    power.configure(settings)
+    power.clip_done("kamera")
+    assert power.hold(settings, True) == ""
+    power.clip_done("video")
+    assert power.hold(settings, True) == "isi"
+    power.end_break()
+    assert power.status()["hold"] == ""
+
+
+def test_background_mode_pauses_for_fullscreen_and_heavy_apps(
+    tmp_path: Path, fake_gemini, fake_power, power_settings, monkeypatch
+):
+    released = []
+    monkeypatch.setattr(gpu, "release_all", lambda: released.append(1))
+    power_settings(background_mode="true", heavy_apps="blender.exe", thermal_break_every="0")
+    vid = started_video(tmp_path, "Oyun")
+    worker.tick()  # ilk adım çalışır, iş üretimde
+
+    fake_power["foreground"] = 3  # tam ekran oyun
+    assert worker.tick() is False
+    assert power.status()["hold"] == "oyun" and released == [1]
+    assert worker.Job(vid).stopped() is True  # çalışan parça da kesilir
+    worker.tick()
+    assert released == [1]  # ekran kartı bir kere boşaltılır
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "uretiliyor"
+
+    fake_power["foreground"] = 5
+    fake_power["programs"] = {"blender.exe"}
+    monkeypatch.setattr(power, "_apps_cache", (0.0, ""))
+    assert worker.tick() is False and power.status()["hold"] == "oyun"
+    assert "blender.exe" in power.status()["hold_text"]
+
+    fake_power["programs"] = set()
+    monkeypatch.setattr(power, "_apps_cache", (0.0, ""))
+    assert produce(vid)["status"] == "tamamlandi"
+    assert power.creationflags(0) == power.BELOW_NORMAL
+
+    power_settings(background_mode="false")
+    fake_power["foreground"] = 3
+    worker.tick()
+    assert power.status()["hold"] == "" and power.creationflags(0) == 0
+
+
+def test_shutdown_when_queue_finishes(tmp_path: Path, fake_gemini, fake_power, power_settings):
+    power_settings(shutdown_when_done="true", thermal_break_every="0")
+    worker.tick()
+    assert fake_power["commands"] == []  # bu oturumda iş yapılmadan kapanmaz
+
+    vid = started_video(tmp_path, "Kapan")
+    assert produce(vid)["status"] == "tamamlandi"
+    worker.tick()
+    assert fake_power["commands"][0][:4] == ["shutdown", "/s", "/t", "60"]
+    status = client.get("/api/power").json()
+    assert status["shutdown_pending"] and status["shutdown_reason"] == "kuyruk bitti"
+    worker.tick()
+    assert len(fake_power["commands"]) == 1
+
+    status = client.post("/api/power/cancel-shutdown").json()
+    assert fake_power["commands"][-1] == ["shutdown", "/a"] and not status["shutdown_pending"]
+    worker.tick()
+    assert len(fake_power["commands"]) == 2
+
+
+def test_stop_at_time_finishes_step_then_shuts_down(
+    tmp_path: Path, fake_gemini, fake_power, power_settings, monkeypatch
+):
+    from datetime import datetime
+
+    power_settings(stop_at_time="23:00", thermal_break_every="0")
+    times = iter([datetime(2026, 10, 2, 23, 30), datetime(2026, 10, 2, 23, 31)])
+    monkeypatch.setattr(power, "local_now", lambda: next(times))
+    worker.tick()
+    worker.tick()
+    assert fake_power["commands"] == []  # uygulama saat geçtikten sonra açıldıysa tetiklenmez
+
+    vid = started_video(tmp_path, "Saat")
+    times = iter([datetime(2026, 10, 3, 22, 59), datetime(2026, 10, 3, 23, 0, 5), datetime(2026, 10, 3, 23, 0, 9)])
+    monkeypatch.setattr(power, "local_now", lambda: next(times))
+    assert worker.tick() is True  # 22:59: adım çalışır
+    assert worker.tick() is False  # 23:00 geçti: yeni adım yok
+    assert fake_power["commands"][0][:2] == ["shutdown", "/s"]
+    assert power.status()["hold"] == "kapanis"
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "uretiliyor"
+    assert worker.tick() is False and len(fake_power["commands"]) == 1
+
+    client.post("/api/power/cancel-shutdown")
+    assert fake_power["commands"][-1] == ["shutdown", "/a"]
+    monkeypatch.setattr(power, "local_now", lambda: datetime(2026, 10, 3, 23, 1))
+    assert produce(vid)["status"] == "tamamlandi"
+
+
+def test_power_status_has_battery_fields():
+    data = client.get("/api/power").json()
+    assert {"on_battery", "percent", "hold", "shutdown_pending", "sleep_blocked", "laptop_active"} <= set(data)

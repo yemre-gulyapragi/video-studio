@@ -81,7 +81,7 @@ def update_track(track_id: int, data: TrackIn, session: Session = Depends(get_se
 def delete_track(track_id: int, session: Session = Depends(get_session)):
     t = get_or_404(session, track_id)
     for v in session.exec(select(Video).where(Video.music_track_id == t.id)):
-        if v.status in ("kuyrukta", "uretiliyor", "duraklatildi", "hata"):
+        if v.status in ("kuyrukta", "uretiliyor", "duraklatildi", "yarim_kaldi", "hata"):
             raise HTTPException(409, f"Bu parça üretime girmiş bir videoda kullanılıyor: {v.topic}")
     for v in session.exec(select(Video).where((Video.music_track_id == t.id) | (Video.music_suggested_id == t.id))):
         if v.music_suggested_id == t.id:

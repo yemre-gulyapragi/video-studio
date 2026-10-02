@@ -131,6 +131,18 @@ def list_videos(
     return [serialize(session, v) for v in session.exec(query).all()]
 
 
+@router.post("/resume-interrupted")
+def resume_interrupted(session: Session = Depends(get_session)):
+    """Açılışta "yarım kaldı" olan laptop işlerinin hepsi kalan parçadan devam eder."""
+    videos = list(session.exec(select(Video).where(Video.status == "yarim_kaldi")))
+    for v in videos:
+        v.error = ""
+        touch(v, "kuyrukta")
+        session.add(v)
+    session.commit()
+    return {"resumed": len(videos)}
+
+
 @router.get("/{video_id}")
 def get_video(video_id: int, session: Session = Depends(get_session)):
     return serialize(session, get_or_404(session, video_id), with_scenes=True)
@@ -475,7 +487,7 @@ def pause_video(video_id: int, session: Session = Depends(get_session)):
 def resume_video(video_id: int, session: Session = Depends(get_session)):
     """Duraklatılan veya hata veren iş aynı işçide devam eder. Bulut işi laptoba dönmez."""
     v = get_or_404(session, video_id)
-    if v.status not in ("duraklatildi", "hata"):
+    if v.status not in ("duraklatildi", "hata", "yarim_kaldi"):
         raise HTTPException(409, "Video duraklatılmış değil")
     v.error = ""
     if v.worker == "runpod":

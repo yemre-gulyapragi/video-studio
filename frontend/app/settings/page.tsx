@@ -50,27 +50,34 @@ export default function SettingsPage() {
               <div>
                 <div className="text-sm font-medium">Güç yönetimi</div>
                 <p className="text-xs text-slate-500">
-                  Kaydedilir. Arka plan modu, zamanlı kapanma ve ısı molası üretime henüz bağlı değil.
+                  Üretim sürerken bilgisayar uyku moduna geçmez (buluttaki iş beklenirken de). Kapanmadan önce 60 saniyelik
+                  geri sayım başlar; ekrandaki bantla iptal edebilirsin.
                 </p>
               </div>
               <Toggle
-                label="Arka plan modu (ekran kartını tam kullanma, oyun açılınca duraklat)"
+                label="Arka plan modu (üretimi düşük öncelikte çalıştır, oyun açılınca duraklat)"
                 checked={s.values.background_mode === "true"}
                 onChange={(v) => s.set("background_mode", String(v))}
               />
+              <Field
+                label="Ağır programlar"
+                hint="Arka plan modunda bunlardan biri açıkken üretim bekler, ekran kartı boşaltılır. Tam ekran oyunlar kendiliğinden algılanır; çerçevesiz pencerede oynanan oyunun .exe adını buraya ekle. Virgülle ayır."
+              >
+                <input className="input" value={s.values.heavy_apps ?? ""} onChange={(e) => s.set("heavy_apps", e.target.value)} />
+              </Field>
               <Toggle
                 label="Kuyruk bitince bilgisayarı kapat"
                 checked={s.values.shutdown_when_done === "true"}
                 onChange={(v) => s.set("shutdown_when_done", String(v))}
               />
               <div className="grid grid-cols-3 gap-4">
-                <Field label="Şu saatte dur ve kapat" hint="Boş bırakırsan kapalı.">
+                <Field label="Şu saatte dur ve kapat" hint="O anki adım biter, sonra kapanır. Boş bırakırsan kapalı.">
                   <input type="time" className="input" value={s.values.stop_at_time ?? ""} onChange={(e) => s.set("stop_at_time", e.target.value)} />
                 </Field>
-                <Field label="Isı molası: kaç klipte bir">
+                <Field label="Isı molası: kaç video klipte bir" hint="Kamera hareketi sahneleri sayılmaz. 0 = kapalı.">
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     className="input"
                     value={s.values.thermal_break_every ?? ""}
                     onChange={(e) => s.set("thermal_break_every", e.target.value)}

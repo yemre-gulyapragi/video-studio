@@ -119,6 +119,7 @@ const STATUS_COLORS: Record<string, string> = {
   kuyrukta: "bg-slate-500/20 text-slate-300",
   uretiliyor: "bg-indigo-500/20 text-indigo-300",
   duraklatildi: "bg-slate-500/20 text-slate-400",
+  yarim_kaldi: "bg-amber-500/15 text-amber-300",
   tamamlandi: "bg-emerald-500/15 text-emerald-300",
   iptal: "bg-slate-700/40 text-slate-500",
   hata: "bg-rose-500/15 text-rose-300",

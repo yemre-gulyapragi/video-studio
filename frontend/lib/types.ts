@@ -184,7 +184,24 @@ export type Dashboard = {
   cloud_warn_tl: number;
   cloud_warn: boolean;
   in_cloud: number;
+  interrupted: number;
   workers: { kind: string; status: string; last_seen: string }[];
+};
+
+export type PowerStatus = {
+  /** "": çalışıyor · isi: soğuma molası · oyun: arka plan modunda oyun/ağır program · kapanis: kapanma saati */
+  hold: "" | "isi" | "oyun" | "kapanis";
+  hold_text: string;
+  break_left_sec: number;
+  shutdown_pending: boolean;
+  shutdown_left_sec: number;
+  shutdown_reason: string;
+  background: boolean;
+  sleep_blocked: boolean;
+  on_battery: boolean;
+  percent: number | null;
+  laptop_active: number;
+  interrupted: number;
 };
 
 export type SettingsView = {

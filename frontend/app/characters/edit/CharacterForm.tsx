@@ -153,7 +153,7 @@ export default function CharacterForm() {
           <Field label="Kişilik" hint="Hikaye yazılırken kullanılır.">
             <textarea rows={3} className="input" value={form.personality} onChange={(e) => set("personality", e.target.value)} />
           </Field>
-          <p className="text-xs text-slate-500">LoRA isteğe bağlıdır; bulutta bir kere, ücretli eğitilir (Faz 7).</p>
+          <p className="text-xs text-slate-500">LoRA isteğe bağlıdır; bulutta bir kere, ücretli eğitilir (ileriki bir faz).</p>
         </Card>
 
         <div className="flex flex-col gap-6">
