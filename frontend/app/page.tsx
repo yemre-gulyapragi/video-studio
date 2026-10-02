@@ -20,6 +20,8 @@ export default function DashboardPage() {
     { label: "Bu ay bulut harcaması", value: `${(summary?.month_cloud_cost_tl ?? 0).toFixed(2)} TL` },
   ];
   const laptop = summary?.workers.find((w) => w.kind === "laptop");
+  const runpod = summary?.workers.find((w) => w.kind === "runpod");
+  const workerLabel = (status?: string) => (status === "aktif" ? "çalışıyor" : status === "kapali" ? "kapalı" : "boşta");
 
   return (
     <>
@@ -35,9 +37,15 @@ export default function DashboardPage() {
           </Card>
         ))}
       </div>
-      <p className="-mt-6 mb-8 text-xs text-slate-500">
-        Laptop işçisi: {laptop?.status === "aktif" ? "çalışıyor" : "boşta"}. Bulut yalnızca bir işte
-        &quot;Buluta gönder&quot; dersen çalışır (Faz 7).
+      {summary?.cloud_warn && (
+        <div className="-mt-4 mb-4 rounded-md border border-amber-800 bg-amber-950/40 px-4 py-3 text-sm text-amber-200">
+          Bu ay bulut harcaması {summary.month_cloud_cost_tl.toFixed(2)} TL. Uyarı eşiği {summary.cloud_warn_tl.toFixed(2)} TL.
+          Yeni iş yine gönderilebilir; harcama işçiyi durdurmaz.
+        </div>
+      )}
+      <p className="-mt-2 mb-8 text-xs text-slate-500">
+        Laptop işçisi: {workerLabel(laptop?.status)}. Bulut işçisi: {workerLabel(runpod?.status)}. Bulut yalnızca bir işte
+        &quot;Buluta gönder&quot; dersen çalışır; kapanma, hata veya meşguliyet işi kendiliğinden taşımaz.
       </p>
 
       <h2 className="mb-3 text-lg font-medium">Workflow&apos;lar</h2>

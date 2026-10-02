@@ -49,7 +49,9 @@ export default function SettingsPage() {
             <Card className="flex flex-col gap-4">
               <div>
                 <div className="text-sm font-medium">Güç yönetimi</div>
-                <p className="text-xs text-slate-500">Ayarlar şimdiden kaydedilir; etkileri Faz 6&apos;da devreye girer.</p>
+                <p className="text-xs text-slate-500">
+                  Kaydedilir. Arka plan modu, zamanlı kapanma ve ısı molası üretime henüz bağlı değil.
+                </p>
               </div>
               <Toggle
                 label="Arka plan modu (ekran kartını tam kullanma, oyun açılınca duraklat)"

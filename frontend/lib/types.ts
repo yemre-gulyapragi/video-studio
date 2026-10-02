@@ -153,9 +153,17 @@ export type Video = {
   stage_label: string;
   duration_sec: number;
   worker: string;
+  cloud_job_id: string;
+  actual_cost_tl: number;
   progress: number;
   est_minutes: number;
   est_cost_tl: number;
+  laptop_est_minutes: number;
+  cloud_est_minutes: number;
+  cloud_est_cost_tl: number;
+  month_cloud_cost_tl?: number;
+  cloud_warn_tl?: number;
+  cloud_warn?: boolean;
   output_path: string;
   error: string;
   missing: Missing[];
@@ -173,6 +181,9 @@ export type Dashboard = {
   paused: number;
   done: number;
   month_cloud_cost_tl: number;
+  cloud_warn_tl: number;
+  cloud_warn: boolean;
+  in_cloud: number;
   workers: { kind: string; status: string; last_seen: string }[];
 };
 

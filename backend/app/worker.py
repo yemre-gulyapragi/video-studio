@@ -451,10 +451,15 @@ def fail(video_id: int, message: str) -> None:
 def tick() -> bool:
     with Session(engine) as session:
         worker = ensure_laptop_worker(session)
-        v = session.exec(select(Video).where(Video.status == "uretiliyor")).first()
+        # Buluta gönderilen iş bu işçinin kuyruğuna girmez. Yarısı laptopta, yarısı bulutta üretilmez.
+        v = session.exec(
+            select(Video).where(Video.status == "uretiliyor", Video.worker == "laptop")
+        ).first()
         if not v:
             v = session.exec(
-                select(Video).where(Video.status == "kuyrukta").order_by(Video.updated_at)
+                select(Video)
+                .where(Video.status == "kuyrukta", Video.worker == "laptop")
+                .order_by(Video.updated_at)
             ).first()
             if v:
                 v.status, v.error = "uretiliyor", ""

@@ -7,10 +7,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from app import imaging, options, story
+from app import cloud, imaging, options, story, telegram_bot
 from app.db import UPLOAD_DIR, get_session
 from app.files import AUDIO_TYPES, delete_file, save_upload
 from app.models import Character, MusicTrack, Scene, Video, Workflow, now
+from app.routers.settings import read_all
 from app.validation import estimate_minutes, video_missing
 
 router = APIRouter(prefix="/api/videos", tags=["videolar"])
@@ -56,6 +57,13 @@ def serialize(session: Session, v: Video, with_scenes: bool = False) -> dict:
         t = session.get(MusicTrack, track_id) if track_id else None
         return t.model_dump() if t else None
 
+    laptop_min, cloud_min, cloud_cost = v.est_minutes, 0, 0.0
+    scene_rows = (
+        list(session.exec(select(Scene).where(Scene.video_id == v.id).order_by(Scene.order))) if with_scenes else None
+    )
+    if wf:
+        laptop_min = estimate_minutes(wf, scene_rows)
+        cloud_min, cloud_cost = cloud.estimate(session, laptop_min)
     data = {
         **v.model_dump(),
         "workflow_name": wf.name if wf else "",
@@ -64,10 +72,17 @@ def serialize(session: Session, v: Video, with_scenes: bool = False) -> dict:
         "missing": video_missing(session, v),
         "music_suggested": track(v.music_suggested_id),
         "music_track": track(v.music_track_id),
+        "laptop_est_minutes": laptop_min,
+        "cloud_est_minutes": cloud_min,
+        "cloud_est_cost_tl": cloud_cost,
     }
     if with_scenes:
+        spent, threshold, warn = cloud.month_spend(session)
+        data["month_cloud_cost_tl"] = spent
+        data["cloud_warn_tl"] = threshold
+        data["cloud_warn"] = warn
         names = {c.id: c.name for c in session.exec(select(Character)).all()}
-        scenes = session.exec(select(Scene).where(Scene.video_id == v.id).order_by(Scene.order)).all()
+        scenes = scene_rows or []
         data["scenes"] = [
             {
                 **s.model_dump(),
@@ -154,6 +169,8 @@ def update_story(video_id: int, data: StoryIn, session: Session = Depends(get_se
         raise HTTPException(400, "En az bir sahne olmalı")
     wf = session.get(Workflow, v.workflow_id)
     story.replace_scenes(session, v, wf, [s.model_dump() for s in data.scenes], by_name=False)
+    old_card = v.telegram_message_id
+    v.telegram_message_id = 0
     v.title = data.title.strip()
     v.story_summary = data.story_summary.strip()
     v.script = story.render_script(session, v)
@@ -161,6 +178,7 @@ def update_story(video_id: int, data: StoryIn, session: Session = Depends(get_se
     session.add(v)
     session.commit()
     session.refresh(v)
+    telegram_bot.close_card(old_card)
     return serialize(session, v, with_scenes=True)
 
 
@@ -169,12 +187,15 @@ def rewrite_story(video_id: int, data: RewriteIn, session: Session = Depends(get
     v = get_or_404(session, video_id)
     if v.status not in ("hikaye_onayi", "hikaye_hatasi"):
         raise HTTPException(409, "Yalnızca onaylanmamış hikaye yeniden yazılır")
+    old_card = v.telegram_message_id
     v.story_note = data.note.strip()
+    v.telegram_message_id = 0
     v.error = ""
     touch(v, "hikaye_yaziliyor")
     session.add(v)
     session.commit()
     session.refresh(v)
+    telegram_bot.close_card(old_card)
     return serialize(session, v, with_scenes=True)
 
 
@@ -193,10 +214,12 @@ def approve_story(video_id: int, session: Session = Depends(get_session)):
         session.add(s)
     v.script = story.render_script(session, v)
     v.error = ""
+    card = v.telegram_message_id
     touch(v, "gorsel_uretiliyor")
     session.add(v)
     session.commit()
     session.refresh(v)
+    telegram_bot.close_card(card)
     return serialize(session, v, with_scenes=True)
 
 
@@ -395,6 +418,7 @@ def start_video(video_id: int, session: Session = Depends(get_session)):
         raise HTTPException(409, "Video kontrol ekranında değil")
     wf = session.get(Workflow, v.workflow_id)
     v.est_minutes = estimate_minutes(wf, list(session.exec(select(Scene).where(Scene.video_id == v.id))))
+    v.est_cost_tl = 0.0
     v.progress, v.stage, v.error = 0.0, "", ""
     v.worker = "laptop"
     touch(v, "kuyrukta")
@@ -404,9 +428,41 @@ def start_video(video_id: int, session: Session = Depends(get_session)):
     return serialize(session, v, with_scenes=True)
 
 
+@router.post("/{video_id}/cloud")
+def send_cloud(video_id: int, session: Session = Depends(get_session)):
+    """İşi baştan sona RunPod'a verir. Başlamış bir laptop işi taşınmaz."""
+    v = get_or_404(session, video_id)
+    if v.status != "hazir":
+        raise HTTPException(409, "Buluta yalnızca kontrol ekranındaki iş gönderilir. Başlamış iş taşınmaz.")
+    missing = video_missing(session, v)
+    if missing:
+        raise HTTPException(422, {"message": "Eksik alanlar var", "missing": missing})
+    settings = read_all(session)
+    if not settings["runpod_api_key"] or not cloud.ENDPOINT_RE.fullmatch(settings["runpod_endpoint_id"].strip()):
+        raise HTTPException(422, "RunPod API anahtarı ve endpoint kimliği gerekli")
+    wf = session.get(Workflow, v.workflow_id)
+    scenes = list(session.exec(select(Scene).where(Scene.video_id == v.id)))
+    minutes, cost = cloud.estimate(session, estimate_minutes(wf, scenes))
+    v.worker = "runpod"
+    v.est_minutes, v.est_cost_tl = minutes, cost
+    v.cloud_job_id, v.cloud_exec_ms = "", 0
+    v.progress, v.stage, v.error = 0.0, "", ""
+    touch(v, "buluta_gonderildi")
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return serialize(session, v, with_scenes=True)
+
+
 @router.post("/{video_id}/pause")
 def pause_video(video_id: int, session: Session = Depends(get_session)):
     v = get_or_404(session, video_id)
+    if v.status == "buluta_gonderildi":
+        touch(v, "duraklatildi")
+        session.add(v)
+        session.commit()
+        cloud.cancel_remote(v)
+        return serialize(session, v, with_scenes=True)
     if v.status not in ("kuyrukta", "uretiliyor"):
         raise HTTPException(409, "Yalnızca kuyruktaki veya üretilen iş duraklatılır")
     touch(v, "duraklatildi")
@@ -417,12 +473,17 @@ def pause_video(video_id: int, session: Session = Depends(get_session)):
 
 @router.post("/{video_id}/resume")
 def resume_video(video_id: int, session: Session = Depends(get_session)):
-    """Duraklatılan veya hata veren iş kalan parçadan devam eder."""
+    """Duraklatılan veya hata veren iş aynı işçide devam eder. Bulut işi laptoba dönmez."""
     v = get_or_404(session, video_id)
     if v.status not in ("duraklatildi", "hata"):
         raise HTTPException(409, "Video duraklatılmış değil")
     v.error = ""
-    touch(v, "kuyrukta")
+    if v.worker == "runpod":
+        v.cloud_job_id = ""
+        v.progress, v.stage = 0.0, ""
+        touch(v, "buluta_gonderildi")
+    else:
+        touch(v, "kuyrukta")
     session.add(v)
     session.commit()
     return serialize(session, v, with_scenes=True)
@@ -433,6 +494,8 @@ def cancel_video(video_id: int, session: Session = Depends(get_session)):
     v = get_or_404(session, video_id)
     if v.status in ("tamamlandi", "iptal"):
         raise HTTPException(409, "Bu iş zaten bitmiş")
+    if v.worker == "runpod":
+        cloud.cancel_remote(v)
     touch(v, "iptal")
     session.add(v)
     session.commit()
@@ -442,7 +505,7 @@ def cancel_video(video_id: int, session: Session = Depends(get_session)):
 @router.delete("/{video_id}")
 def delete_video(video_id: int, session: Session = Depends(get_session)):
     v = get_or_404(session, video_id)
-    if v.status == "uretiliyor":
+    if v.status in ("uretiliyor", "buluta_gonderildi"):
         raise HTTPException(409, "Üretilen işi silmeden önce duraklat veya iptal et")
     for s in session.exec(select(Scene).where(Scene.video_id == v.id)):
         session.delete(s)

@@ -1,7 +1,11 @@
+import base64
+import importlib.util
+import io
 import json
 import os
 import subprocess
 import wave
+import zipfile
 from pathlib import Path
 
 import httpx
@@ -9,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
-from app import comfy, comfy_process, gemini, imaging, lips, media, story, subtitles, video_gen, voice, worker
+from app import cloud, comfy, comfy_process, gemini, imaging, lips, media, story, subtitles, telegram_bot, video_gen, voice, worker
 from app.db import UPLOAD_DIR, engine, init_db
 from app.main import app
 
@@ -910,3 +914,205 @@ def test_gpu_switch_releases_other_engine_once(monkeypatch):
     with gpu.use("comfy"):
         pass
     assert calls == ["comfy"]
+
+
+def _load_handler():
+    path = Path(__file__).resolve().parents[2] / "cloud" / "handler.py"
+    spec = importlib.util.spec_from_file_location("runpod_handler", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_runpod_handler_without_engines_does_not_fall_back():
+    handler = _load_handler()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"version": 1, "video_id": 7}))
+    out = handler.handler({"input": {"package_b64": base64.b64encode(buf.getvalue()).decode()}})
+    assert "laptoba alınmadı" in out["error"]
+    assert "laptoba alınmadı" in handler.handler({"input": {}})["error"]
+
+
+def test_cloud_job_stays_on_one_worker(tmp_path: Path, monkeypatch, fake_gemini):
+    character = make_character("Bulut")
+    wf = complete_workflow(character["id"], str(tmp_path))
+    vid = ready_video(wf["id"], "Bulut ayısı")
+    assert client.post(f"/api/videos/{vid}/cloud").status_code == 422
+
+    client.put("/api/settings", json={"values": {
+        "runpod_api_key": "rk",
+        "runpod_endpoint_id": "abc123",
+        "runpod_hourly_usd": "2",
+        "usd_try": "10",
+        "cloud_warn_tl": "1",
+    }})
+    state = {"status": "IN_QUEUE", "cancel": 0}
+
+    def fake_runpod(method, url, key, body=None, timeout=90):
+        assert key == "rk"
+        if url.endswith("/run"):
+            state["package"] = body["input"]["package_b64"]
+            return {"id": "job-1", "status": "IN_QUEUE"}
+        if "/cancel/" in url:
+            state["cancel"] += 1
+            return {"status": "CANCELLED"}
+        if state["status"] == "COMPLETED":
+            return {
+                "status": "COMPLETED",
+                "executionTime": 3_600_000,
+                "output": {
+                    "duration_sec": 12.5,
+                    "files": {
+                        "final.mp4": base64.b64encode(b"fake-mp4").decode(),
+                        "kapak.jpg": base64.b64encode(b"fake-jpg").decode(),
+                        "senaryo.txt": "Sahne",
+                        "baslik_aciklama.txt": "Baslik",
+                        "altyazi.srt": "1\n",
+                    },
+                },
+            }
+        if state["status"] == "FAILED":
+            return {"status": "FAILED", "error": "GPU yok"}
+        return {"status": state["status"]}
+
+    monkeypatch.setattr(cloud, "request", fake_runpod)
+    sent = client.post(f"/api/videos/{vid}/cloud").json()
+    assert sent["status"] == "buluta_gonderildi" and sent["worker"] == "runpod"
+    assert sent["est_cost_tl"] > 0
+    assert client.post(f"/api/videos/{vid}/start").status_code == 409
+
+    real_limit = cloud.PACKAGE_LIMIT
+    monkeypatch.setattr(cloud, "PACKAGE_LIMIT", 20)
+    from sqlmodel import Session
+
+    from app.models import Video
+
+    with Session(engine) as session:
+        with pytest.raises(cloud.CloudError, match="laptoba alınmadı"):
+            cloud.build_package(session, session.get(Video, vid))
+    monkeypatch.setattr(cloud, "PACKAGE_LIMIT", real_limit)
+
+    worker.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "buluta_gonderildi"
+    cloud.tick()
+    queued = client.get(f"/api/videos/{vid}").json()
+    assert queued["cloud_job_id"] == "job-1" and queued["status"] == "buluta_gonderildi"
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(state["package"]))) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["version"] == 1 and manifest["video_id"] == vid
+        assert any(name.startswith("images/") for name in archive.namelist())
+
+    laptop = ready_video(wf["id"], "Laptop ayısı")
+    assert client.post(f"/api/videos/{laptop}/start").json()["worker"] == "laptop"
+    assert client.post(f"/api/videos/{laptop}/cloud").status_code == 409
+    worker.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "buluta_gonderildi"
+    client.post(f"/api/videos/{laptop}/cancel")
+
+    state["status"] = "COMPLETED"
+    cloud.tick()
+    done = client.get(f"/api/videos/{vid}").json()
+    assert done["status"] == "tamamlandi" and done["worker"] == "runpod"
+    assert done["actual_cost_tl"] == 20
+    assert done["duration_sec"] == 12.5
+    folder = Path(done["output_path"])
+    assert (folder / "final.mp4").read_bytes() == b"fake-mp4"
+    assert worker.AI_NOTICE["en"] in (folder / "baslik_aciklama.txt").read_text(encoding="utf-8")
+    board = client.get("/api/dashboard").json()
+    assert board["month_cloud_cost_tl"] == 20 and board["cloud_warn"] is True
+
+    other = ready_video(wf["id"], "Yine bulut")
+    assert client.post(f"/api/videos/{other}/cloud").status_code == 200
+    state["status"] = "FAILED"
+    cloud.tick()  # iş kimliğini alır
+    cloud.tick()  # FAILED
+    failed = client.get(f"/api/videos/{other}").json()
+    assert failed["status"] == "hata" and failed["worker"] == "runpod" and "GPU yok" in failed["error"]
+    resumed = client.post(f"/api/videos/{other}/resume").json()
+    assert resumed["status"] == "buluta_gonderildi" and resumed["worker"] == "runpod" and resumed["cloud_job_id"] == ""
+    state["status"] = "IN_QUEUE"
+    cloud.tick()
+    paused = client.post(f"/api/videos/{other}/pause").json()
+    assert paused["status"] == "duraklatildi" and state["cancel"] == 1
+    client.post(f"/api/videos/{other}/cancel")
+    client.put("/api/settings", json={"clear": ["runpod_api_key"]})
+
+
+def test_telegram_approves_only_story(tmp_path: Path, monkeypatch, fake_gemini):
+    character = make_character("Tel")
+    wf = complete_workflow(character["id"], str(tmp_path))
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Tel ayı", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "hikaye_onayi"
+    client.put("/api/settings", json={"values": {"telegram_bot_token": "tok", "telegram_chat_id": "111"}})
+    queue: list[dict] = []
+    sent: list[dict] = []
+
+    def fake_tg(token, method, payload=None):
+        assert token == "tok"
+        if method == "sendMessage":
+            sent.append(payload)
+            return {"ok": True, "result": {"message_id": 100 + len(sent)}}
+        if method == "getUpdates":
+            batch = list(queue)
+            queue.clear()
+            return {"ok": True, "result": batch}
+        if method in ("answerCallbackQuery", "editMessageReplyMarkup"):
+            return {"ok": True, "result": True}
+        raise AssertionError(method)
+
+    monkeypatch.setattr(telegram_bot, "call", fake_tg)
+    queue.append({
+        "update_id": 1,
+        "callback_query": {
+            "id": "cb-stranger",
+            "data": f"a:{vid}",
+            "message": {"message_id": 1, "chat": {"id": 999}},
+        },
+    })
+    telegram_bot.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "hikaye_onayi"
+    assert sent[0]["chat_id"] == "111" and "Hikaye onayı" in sent[0]["text"]
+    assert "Storyboard" in sent[0]["text"]
+
+    queue.append({
+        "update_id": 2,
+        "callback_query": {
+            "id": "cb-ok",
+            "data": f"a:{vid}",
+            "message": {"message_id": 101, "chat": {"id": 111}},
+        },
+    })
+    telegram_bot.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "gorsel_uretiliyor"
+    client.post(f"/api/videos/{vid}/cancel")
+
+    other = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Notlu", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    message_id = 0
+    for _ in range(40):
+        telegram_bot.tick()
+        message_id = client.get(f"/api/videos/{other}").json()["telegram_message_id"]
+        if message_id:
+            break
+    assert message_id
+    queue.append({
+        "update_id": 3,
+        "message": {
+            "message_id": 50,
+            "text": "sonu komik olsun",
+            "chat": {"id": 111},
+            "from": {"is_bot": False, "id": 1},
+            "reply_to_message": {"message_id": message_id},
+        },
+    })
+    telegram_bot.tick()
+    noted = client.get(f"/api/videos/{other}").json()
+    assert noted["status"] == "hikaye_yaziliyor" and noted["story_note"] == "sonu komik olsun"
+    client.post(f"/api/videos/{other}/cancel")
+
+    queue.append({"update_id": 4, "message": {"chat": {"id": 555, "first_name": "Ali"}, "text": "/start"}})
+    peeked = client.post("/api/settings/telegram/discover").json()
+    assert peeked["chats"] == [{"id": "555", "name": "Ali"}]
+    client.put("/api/settings", json={"clear": ["telegram_bot_token"], "values": {"telegram_chat_id": ""}})

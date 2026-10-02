@@ -4,7 +4,7 @@ import { Button, Progress } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Options, Video } from "@/lib/types";
 
-const PRODUCING = new Set(["kuyrukta", "uretiliyor"]);
+const PRODUCING = new Set(["kuyrukta", "uretiliyor", "buluta_gonderildi"]);
 
 export default function ProductionStep({
   video,
@@ -26,6 +26,43 @@ export default function ProductionStep({
     birlestirme: [video.status === "tamamlandi" ? 1 : 0, 1],
   };
   const skipped = scenes.filter((s) => s.lip_status === "atlandi");
+  if (video.worker === "runpod") {
+    const where =
+      video.stage === "calisiyor" ? "RunPod çalışıyor" : video.stage === "kuyruk" ? "RunPod kuyruğunda" : video.status_label;
+    return (
+      <>
+        <div className="mb-3 flex items-center gap-3">
+          <Progress value={video.progress} />
+          <span className="w-12 text-right text-sm">{Math.round(video.progress * 100)}%</span>
+        </div>
+        <p className="mb-2 text-sm text-slate-300">
+          {where}
+          {video.cloud_job_id ? ` · ${video.cloud_job_id}` : ""}
+          {video.actual_cost_tl ? ` · ${video.actual_cost_tl.toFixed(2)} TL` : ` · tahmini ${video.est_cost_tl.toFixed(2)} TL`}
+        </p>
+        <div className="flex gap-2">
+          {video.status === "buluta_gonderildi" && (
+            <Button variant="ghost" onClick={() => act(() => api.post(`/api/videos/${video.id}/pause`))}>
+              Duraklat
+            </Button>
+          )}
+          {["duraklatildi", "hata"].includes(video.status) && (
+            <Button onClick={() => act(() => api.post(`/api/videos/${video.id}/resume`))}>Aynı işçide tekrar gönder</Button>
+          )}
+          {["buluta_gonderildi", "duraklatildi", "hata"].includes(video.status) && (
+            <Button variant="danger" onClick={() => act(() => api.post(`/api/videos/${video.id}/cancel`))}>
+              İptal
+            </Button>
+          )}
+        </div>
+        {video.error && <p className="mt-2 text-sm text-rose-400">{video.error}</p>}
+        <p className="mt-2 text-xs text-slate-500">
+          Bu video baştan sona RunPod&apos;da üretilir. Hata veya süre dolması işi laptoba taşımaz. Sonuç uygulama açıkken çıktı
+          klasörüne iner. Duraklatıp devam etmek işi aynı uç noktaya baştan gönderir.
+        </p>
+      </>
+    );
+  }
   const stages = options.production_stages.map((o) => o.value);
   const current = stages.indexOf(video.stage);
   const done = video.status === "tamamlandi";

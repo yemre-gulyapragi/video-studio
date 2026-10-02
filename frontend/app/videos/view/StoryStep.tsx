@@ -229,6 +229,9 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
         </div>
       </div>
 
+      <p className="text-xs text-slate-500">
+        Telegram botu ayarlıysa aynı onay, laptop açıkken bota da düşer. Storyboard ve müzik bottan yapılmaz.
+      </p>
       <div className="flex flex-wrap gap-2 border-t border-slate-800 pt-4">
         <Button variant="ghost" disabled={!dirty} onClick={() => act(save)}>
           Düzenlemeyi kaydet

@@ -8,6 +8,7 @@ import type { Video } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
 
 const GROUPS = [
+  { title: "Bulutta", statuses: ["buluta_gonderildi"] },
   { title: "Üretimde ve kuyrukta", statuses: ["uretiliyor", "kuyrukta"] },
   { title: "Duraklatılan", statuses: ["duraklatildi"] },
   { title: "Hikayesi yazılan", statuses: ["hikaye_yaziliyor", "hikaye_hatasi"] },
@@ -49,17 +50,18 @@ export default function QueuePage() {
                     <Link href={`/videos/view/?id=${v.id}`} className="min-w-0 flex-1">
                       <div className="truncate text-sm hover:underline">{v.topic || "(konu yok)"}</div>
                       <div className="text-xs text-slate-500">
-                        {v.workflow_name} · laptop · tahmini {formatMinutes(v.est_minutes)}
+                        {v.workflow_name} · {v.worker === "runpod" ? "RunPod" : "laptop"} · tahmini {formatMinutes(v.est_minutes)}
+                        {v.worker === "runpod" ? ` · ${v.est_cost_tl.toFixed(2)} TL` : ""}
                       </div>
                     </Link>
-                    {["uretiliyor", "kuyrukta", "duraklatildi"].includes(v.status) && (
+                    {["uretiliyor", "kuyrukta", "buluta_gonderildi", "duraklatildi"].includes(v.status) && (
                       <div className="w-40">
                         <Progress value={v.progress} />
                       </div>
                     )}
                     <StatusBadge status={v.status} label={v.status_label} />
                     <div className="flex gap-2">
-                      {["uretiliyor", "kuyrukta"].includes(v.status) && (
+                      {["uretiliyor", "kuyrukta", "buluta_gonderildi"].includes(v.status) && (
                         <Button variant="ghost" onClick={() => act(`/api/videos/${v.id}/pause`)}>
                           Duraklat
                         </Button>
@@ -67,7 +69,7 @@ export default function QueuePage() {
                       {v.status === "duraklatildi" && (
                         <Button onClick={() => act(`/api/videos/${v.id}/resume`)}>Devam et</Button>
                       )}
-                      {["uretiliyor", "kuyrukta", "duraklatildi"].includes(v.status) && (
+                      {["uretiliyor", "kuyrukta", "buluta_gonderildi", "duraklatildi"].includes(v.status) && (
                         <Button variant="danger" onClick={() => act(`/api/videos/${v.id}/cancel`)}>
                           İptal
                         </Button>

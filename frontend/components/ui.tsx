@@ -115,6 +115,7 @@ const STATUS_COLORS: Record<string, string> = {
   storyboard_onayi: "bg-amber-500/15 text-amber-300",
   muzik_bekliyor: "bg-amber-500/15 text-amber-300",
   hazir: "bg-sky-500/15 text-sky-300",
+  buluta_gonderildi: "bg-violet-500/20 text-violet-300",
   kuyrukta: "bg-slate-500/20 text-slate-300",
   uretiliyor: "bg-indigo-500/20 text-indigo-300",
   duraklatildi: "bg-slate-500/20 text-slate-400",

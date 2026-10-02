@@ -31,7 +31,12 @@ const MODELS = [
   { job: "Yüz bulma ve takip", model: "YuNet (OpenCV Zoo)", license: "MIT", phase: 5 },
   { job: "Ağız hareketi (anime / 3D)", model: "Kendi kodumuz (sese göre çene açma)", license: "Lisans gerekmez", phase: 5 },
   { job: "Birleştirme, kamera hareketi", model: "FFmpeg", license: "LGPL / GPL · ayrı program", phase: 4 },
-  { job: "Bulut video (elle gönderim)", model: "Wan (RunPod üzerinde)", license: "Apache 2.0", phase: 7 },
+  {
+    job: "Bulut işçi (elle gönderim)",
+    model: "RunPod Serverless (uç noktadaki model)",
+    license: "Uç noktadaki modele göre; paket yereldeki onaylı iş",
+    phase: 6,
+  },
 ];
 
 function Check({ ok, label }: { ok: boolean | null; label: string }) {
@@ -137,6 +142,7 @@ function VoiceCard() {
 }
 
 export default function ApiSettingsPage() {
+  const [telegramNote, setTelegramNote] = useState<string | null>(null);
   return (
     <>
       <PageHeader title="API / Motor Ayarları" />
@@ -207,14 +213,76 @@ export default function ApiSettingsPage() {
                   />
                 </Field>
               </div>
-              <Field label="RunPod API anahtarı" hint="Yalnızca elle 'Buluta gönder' dediğin işlerde kullanılır (Faz 7).">
+              <Field label="RunPod API anahtarı" hint="Yalnızca elle 'Buluta gönder' dediğin işlerde kullanılır.">
                 <SecretInput s={s} name="runpod_api_key" />
               </Field>
-              <Field label="Telegram bot anahtarı" hint="Yalnızca hikaye onayı, yalnızca laptop açıkken (Faz 7).">
+              <Field label="RunPod endpoint kimliği" hint="Serverless endpoint. İmaj, paketi alıp final.mp4 döndürür.">
+                <input
+                  className="input"
+                  value={s.values.runpod_endpoint_id ?? ""}
+                  onChange={(e) => s.set("runpod_endpoint_id", e.target.value)}
+                />
+              </Field>
+              <div className="grid grid-cols-3 gap-4">
+                <Field label="Saatlik ücret (USD)" hint="Tahmin ve fatura. RunPod fiyatı değişince güncelle.">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={s.values.runpod_hourly_usd ?? ""}
+                    onChange={(e) => s.set("runpod_hourly_usd", e.target.value)}
+                  />
+                </Field>
+                <Field label="Dolar kuru (TL)" hint="Çalışma süresi bu kurla TL'ye çevrilir.">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    value={s.values.usd_try ?? ""}
+                    onChange={(e) => s.set("usd_try", e.target.value)}
+                  />
+                </Field>
+                <Field label="Aylık uyarı (TL)" hint="Aşınca dashboard uyarır. Gönderim durmaz. 0 kapatır.">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={s.values.cloud_warn_tl ?? ""}
+                    onChange={(e) => s.set("cloud_warn_tl", e.target.value)}
+                  />
+                </Field>
+              </div>
+              <Field label="Telegram bot anahtarı" hint="Yalnızca hikaye onayı, yalnızca laptop açıkken.">
                 <SecretInput s={s} name="telegram_bot_token" />
               </Field>
-              <Field label="Telegram sohbet kimliği">
-                <input className="input" value={s.values.telegram_chat_id ?? ""} onChange={(e) => s.set("telegram_chat_id", e.target.value)} />
+              <Field label="Telegram sohbet kimliği" hint="Önce anahtarı kaydet. Bota /start yaz, sonra kimliği bul.">
+                <div className="flex gap-2">
+                  <input className="input" value={s.values.telegram_chat_id ?? ""} onChange={(e) => s.set("telegram_chat_id", e.target.value)} />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={async () => {
+                      try {
+                        setTelegramNote(null);
+                        const found = await api.post<{ chats: { id: string; name: string }[] }>("/api/settings/telegram/discover");
+                        if (!found.chats.length) {
+                          setTelegramNote("Bot henüz mesaj almamış. Telegram'da bota /start yazıp tekrar dene.");
+                          return;
+                        }
+                        s.set("telegram_chat_id", found.chats[0].id);
+                        setTelegramNote(found.chats.map((c) => `${c.name || "sohbet"}: ${c.id}`).join(" · ") + " — kaydetmeyi unutma.");
+                      } catch (e) {
+                        setTelegramNote(e instanceof Error ? e.message : String(e));
+                      }
+                    }}
+                  >
+                    Kimliği bul
+                  </Button>
+                </div>
+                {telegramNote && <p className="mt-1 text-xs text-slate-400">{telegramNote}</p>}
               </Field>
             </Card>
 

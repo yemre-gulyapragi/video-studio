@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -19,6 +19,11 @@ DEFAULTS = {
     "voice_exaggeration": "0.5",  # Chatterbox duygu yoğunluğu; sahne duygusuna göre ±0.15 oynar
     "music_volume": "0.25",  # konuşma yokken müziğin seviyesi; konuşmada ayrıca kısılır
     "runpod_api_key": "",
+    "runpod_endpoint_id": "",
+    "runpod_hourly_usd": "0.69",  # tahmin ve fatura; RunPod fiyatı değişince buradan güncellenir
+    "usd_try": "43",
+    "cloud_speedup": "6",  # laptop tahminine göre bulut süre tahmini; fatura gerçek süreden
+    "cloud_warn_tl": "500",  # aylık uyarı eşiği; aşınca gönderim durmaz
     "telegram_bot_token": "",
     "telegram_chat_id": "",
     "default_output_dir": "",
@@ -64,3 +69,17 @@ def put_settings(data: SettingsIn, session: Session = Depends(get_session)):
         session.add(row)
     session.commit()
     return public_view(read_all(session))
+
+
+@router.post("/telegram/discover")
+def discover_telegram(session: Session = Depends(get_session)):
+    """Bota yazılmış son sohbetlerin kimliğini döner. Ofseti ilerletmez."""
+    from app.telegram_bot import TelegramError, peek_chats
+
+    token = read_all(session)["telegram_bot_token"]
+    if not token:
+        raise HTTPException(422, "Önce Telegram bot anahtarını kaydet")
+    try:
+        return {"chats": peek_chats(token)}
+    except TelegramError as exc:
+        raise HTTPException(502, str(exc)) from exc
