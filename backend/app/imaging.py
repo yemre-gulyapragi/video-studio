@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import random
+import shutil
 
 from sqlmodel import Session, select
 
@@ -217,6 +218,34 @@ def _reference(session: Session, character_id: int | None):
     return path if path and path.is_file() else None
 
 
+LORA_PREFIX = "videostudio_karakter_"
+
+
+def character_lora(session: Session, character_id: int | None) -> tuple[str, str] | None:
+    """Hazır karakter LoRA'sını ComfyUI'ın loras klasörüne koyar; (ComfyUI adı, tetik sözcüğü)."""
+    c = session.get(Character, character_id) if character_id else None
+    if not c or c.lora_status != "hazir" or not c.lora_path:
+        return None
+    src = UPLOAD_DIR / c.lora_path
+    if not src.is_file():
+        return None
+    folder = comfy_process.MODELS / "loras"
+    # Ad dosyaya göre değişir; yeniden eğitilen LoRA ComfyUI önbelleğindeki eskisiyle karışmaz.
+    dest = folder / f"{LORA_PREFIX}{c.id}_{src.stem}.safetensors"
+    if not dest.is_file() or dest.stat().st_size != src.stat().st_size:
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob(f"{LORA_PREFIX}{c.id}_*.safetensors"):
+            old.unlink(missing_ok=True)
+        shutil.copyfile(src, dest)
+    return dest.name, c.lora_trigger
+
+
+def with_trigger(prompt: str, trigger: str) -> str:
+    if not trigger or trigger in prompt:
+        return prompt
+    return f"{trigger}, {prompt}"
+
+
 _ipadapter_ok = False
 
 
@@ -295,17 +324,21 @@ def generate_scene(scene_id: int) -> None:
         session.add(scene)
         session.commit()
         _, fast, weight = _settings()
+        prompt = scene.image_prompt or compose(style_text(wf.style, wf.custom_style), scene.description, [])
+        # LoRA'lı karakterde benzerliği LoRA taşır; IP-Adapter kullanılmaz.
+        lora = character_lora(session, scene.ref_character_id)
         job = comfy.ImageJob(
-            scene.image_prompt or compose(style_text(wf.style, wf.custom_style), scene.description, []),
+            with_trigger(prompt, lora[1]) if lora else prompt,
             SCENE_NEGATIVE,
             width,
             height,
             scene.image_seed,
             fast,
-            _reference(session, scene.ref_character_id),
+            None if lora else _reference(session, scene.ref_character_id),
             weight,
             out_width,
             out_height,
+            lora=lora[0] if lora else None,
         )
         video_id = video.id
     try:

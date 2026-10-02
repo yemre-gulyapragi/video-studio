@@ -174,6 +174,13 @@ def cover(image: Path, out: Path, width: int, height: int) -> None:
          "-frames:v", "1", "-q:v", "2", str(out)])
 
 
+def shrink_image(src: Path, dst: Path, max_side: int) -> None:
+    """Uzun kenarı en çok max_side olan JPEG; küçük görsel büyütülmez."""
+    run(["-i", str(src), "-vf",
+         f"scale=w='min(iw,{max_side})':h='min(ih,{max_side})':force_original_aspect_ratio=decrease",
+         "-frames:v", "1", "-q:v", "3", str(dst)])
+
+
 def to_voice_pcm(src: Path, dst: Path) -> None:
     run(["-i", str(src), "-ac", "1", "-ar", str(VOICE_RATE), "-sample_fmt", "s16", str(dst)])
 

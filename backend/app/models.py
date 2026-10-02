@@ -41,6 +41,12 @@ class Character(SQLModel, table=True):
     creation_method: str = "foto"  # foto | tarif
     voice_path: Optional[str] = None
     lora_path: Optional[str] = None
+    # Bulutta eğitilen LoRA. Durum: "" | egitiliyor | hazir | hata. Tetik sözcüğü istemin başına eklenir.
+    lora_status: str = ""
+    lora_trigger: str = ""
+    lora_job_id: str = ""
+    lora_error: str = ""
+    lora_cost_tl: float = 0.0
     # Görsel modeli için İngilizce görünüş etiketi; prompt_src değişince yeniden yazılır.
     prompt_en: str = ""
     prompt_src: str = ""
@@ -152,6 +158,7 @@ class Worker(SQLModel, table=True):
 class Expense(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     video_id: Optional[int] = Field(default=None, foreign_key="video.id")
+    character_id: Optional[int] = Field(default=None, foreign_key="character.id")  # LoRA eğitimi
     worker: str = "runpod"
     seconds: int = 0
     amount_tl: float = 0.0

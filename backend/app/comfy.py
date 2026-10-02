@@ -42,6 +42,8 @@ class ImageJob:
     reference_weight: float = 0.5
     out_width: Optional[int] = None  # verilirse ortadan kırpıp bu boyuta getirir
     out_height: Optional[int] = None
+    lora: Optional[str] = None  # karakter LoRA'sı (ComfyUI loras klasöründeki ad)
+    lora_strength: float = 0.8
 
 
 def _request(method: str, url: str, **kwargs) -> httpx.Response:
@@ -87,6 +89,15 @@ def build_workflow(job: ImageJob, reference_name: Optional[str]) -> dict:
             "inputs": {"model": model, "clip": clip, "lora_name": LIGHTNING_LORA, "strength_model": 1.0, "strength_clip": 1.0},
         }
         model, clip = ["lora", 0], ["lora", 1]
+    if job.lora:
+        wf["char_lora"] = {
+            "class_type": "LoraLoader",
+            "inputs": {
+                "model": model, "clip": clip, "lora_name": job.lora,
+                "strength_model": job.lora_strength, "strength_clip": job.lora_strength,
+            },
+        }
+        model, clip = ["char_lora", 0], ["char_lora", 1]
     if reference_name:
         wf["ipa_model"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": IPADAPTER_MODEL}}
         wf["clip_vision"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": CLIP_VISION}}

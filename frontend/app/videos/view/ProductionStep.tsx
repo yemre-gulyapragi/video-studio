@@ -28,8 +28,15 @@ export default function ProductionStep({
   };
   const skipped = scenes.filter((s) => s.lip_status === "atlandi");
   if (video.worker === "runpod") {
+    const stageLabel = options.production_stages.find((o) => o.value === video.stage)?.label;
     const where =
-      video.stage === "calisiyor" ? "RunPod çalışıyor" : video.stage === "kuyruk" ? "RunPod kuyruğunda" : video.status_label;
+      video.status !== "buluta_gonderildi"
+        ? video.status_label
+        : video.stage === "kuyruk"
+          ? "RunPod kuyruğunda (makine açılıyor)"
+          : stageLabel
+            ? `RunPod: ${stageLabel.toLowerCase()}`
+            : "RunPod çalışıyor";
     return (
       <>
         <div className="mb-3 flex items-center gap-3">
@@ -58,8 +65,9 @@ export default function ProductionStep({
         </div>
         {video.error && <p className="mt-2 text-sm text-rose-400">{video.error}</p>}
         <p className="mt-2 text-xs text-slate-500">
-          Bu video baştan sona RunPod&apos;da üretilir. Hata veya süre dolması işi laptoba taşımaz. Sonuç uygulama açıkken çıktı
-          klasörüne iner. Duraklatıp devam etmek işi aynı uç noktaya baştan gönderir.
+          Bu video baştan sona RunPod&apos;da üretilir. Hata veya süre dolması işi laptoba taşımaz. Sonuç parça parça, uygulama
+          açıkken çıktı klasörüne iner; RunPod bitmiş sonucu 30 dakika saklar. Duraklatıp devam etmek işi aynı uç noktaya baştan
+          gönderir.
         </p>
       </>
     );

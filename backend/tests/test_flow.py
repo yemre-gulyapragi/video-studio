@@ -941,14 +941,120 @@ def _load_handler():
     return module
 
 
-def test_runpod_handler_without_engines_does_not_fall_back():
-    handler = _load_handler()
+def _package(manifest: dict, extra: dict[str, bytes] | None = None) -> str:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr("manifest.json", json.dumps({"version": 1, "video_id": 7}))
-    out = handler.handler({"input": {"package_b64": base64.b64encode(buf.getvalue()).decode()}})
-    assert "laptoba alınmadı" in out["error"]
-    assert "laptoba alınmadı" in handler.handler({"input": {}})["error"]
+        archive.writestr("manifest.json", json.dumps(manifest))
+        for name, data in (extra or {}).items():
+            archive.writestr(name, data)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def test_runpod_handler_rejects_bad_packages():
+    handler = _load_handler()
+
+    def first(job_input):
+        return list(handler.handler({"input": job_input}))[0]
+
+    assert "laptoba alınmadı" in first({})["message"]
+    assert "laptoba alınmadı" in first({"package_b64": "bozuk"})["message"]
+    assert "sürümü" in first({"package_b64": _package({"version": 1, "video_id": 7})})["message"]
+    bad = _package({"version": 2, "task": "video"}, {"../disari.txt": b"x"})
+    assert "geçersiz dosya" in first({"package_b64": bad})["message"]
+    assert "Bilinmeyen" in first({"package_b64": _package({"version": 2, "task": "muzik"})})["message"]
+
+
+def test_runpod_error_waits_for_child_logs(tmp_path: Path, monkeypatch):
+    handler = _load_handler()
+    finished = []
+
+    def child(args, env=None):
+        yield {"type": "progress", "stage": "klip", "progress": 0.5}
+        yield {"type": "error", "message": "ComfyUI çöktü"}
+        yield {"type": "error", "message": "İşçi süreci beklenmedik şekilde kapandı (kod 1)"}
+        finished.append(True)
+
+    monkeypatch.setattr(handler, "run_child", child)
+    for task in (handler.video_task(tmp_path), handler.lora_task({}, tmp_path)):
+        finished.clear()
+        assert [i["type"] for i in task] == ["progress", "error"] and finished == [True]
+    assert list(handler.video_task(tmp_path))[-1]["message"] == "ComfyUI çöktü"
+
+
+def test_voice_cuda_libs_only_for_voice_process(tmp_path: Path, monkeypatch):
+    lib = tmp_path / "venv" / "lib" / "python3.12" / "site-packages" / "nvidia" / "cudnn" / "lib"
+    lib.mkdir(parents=True)
+    monkeypatch.setattr(voice, "PYTHON", tmp_path / "venv" / "bin" / "python")
+    monkeypatch.setattr(voice.os, "name", "posix")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/onceki")
+    assert voice._env()["LD_LIBRARY_PATH"] == f"{lib}{os.pathsep}/onceki"
+    monkeypatch.setattr(voice.os, "name", "nt")
+    assert voice._env()["LD_LIBRARY_PATH"] == "/onceki"
+
+
+def test_runpod_stream_parts_round_trip(tmp_path: Path, monkeypatch):
+    handler = _load_handler()
+    monkeypatch.setattr(handler, "CHUNK", 5)
+    (tmp_path / "sahneler").mkdir()
+    (tmp_path / "final.mp4").write_bytes(b"0123456789abcdef")
+    (tmp_path / "sahneler" / "sahne_01.mp4").write_bytes(b"")
+    files = {"final.mp4": tmp_path / "final.mp4", "sahneler/sahne_01.mp4": tmp_path / "sahneler" / "sahne_01.mp4"}
+    items = list(handler.stream_files(files, {"duration_sec": 3.0}))
+    assert [i["parts"] for i in items if i["type"] == "file"] == [4, 4, 4, 4, 1]
+    assert items[-1] == {"type": "result", "duration_sec": 3.0, "files": {
+        "final.mp4": {"parts": 4, "size": 16}, "sahneler/sahne_01.mp4": {"parts": 1, "size": 0}}}
+    monkeypatch.setattr(cloud, "_credentials", lambda: ("abc123", "rk"))
+    folder = tmp_path / "indir"
+    monkeypatch.setattr(cloud, "request", lambda *a, **k: {"status": "IN_PROGRESS", "stream": [{"output": i} for i in items[:2]]})
+    cloud.fetch_stream("j", folder)
+    assert cloud.assemble(folder) is None
+    rest = items[2:] + [{"type": "file", "name": "../kotu", "part": 0, "parts": 1, "data": ""}]
+    monkeypatch.setattr(cloud, "request", lambda *a, **k: {"status": "COMPLETED", "stream": [{"output": i} for i in rest]})
+    cloud.fetch_stream("j", folder)
+    result, out = cloud.assemble(folder)
+    assert out["final.mp4"].read_bytes() == b"0123456789abcdef" and out["sahneler/sahne_01.mp4"].read_bytes() == b""
+    assert not (tmp_path / "kotu").exists() and result["duration_sec"] == 3.0
+
+
+def fake_runpod_state(monkeypatch) -> dict:
+    """RunPod REST taklidi. /stream öğeleri bir kere teslim edilir (RunPod gibi); items kuyruğa eklenir."""
+    state = {"status": "IN_QUEUE", "cancel": 0, "runs": [], "items": [], "exec_ms": 3_600_000}
+
+    def fake_runpod(method, url, key, body=None, timeout=90):
+        assert key == "rk"
+        if url.endswith("/run"):
+            state["runs"].append(body)
+            return {"id": f"job-{len(state['runs'])}", "status": "IN_QUEUE"}
+        if "/cancel/" in url:
+            state["cancel"] += 1
+            return {"status": "CANCELLED"}
+        if "/stream/" in url:
+            items, state["items"] = state["items"], []
+            extra = {"error": "GPU yok"} if state["status"] == "FAILED" else {}
+            return {"status": state["status"], "stream": [{"output": i} for i in items], **extra}
+        if "/status/" in url:
+            return {"status": state["status"], "executionTime": state["exec_ms"]}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(cloud, "request", fake_runpod)
+    return state
+
+
+def stream_items(tmp_path: Path, files: dict[str, bytes], meta: dict, monkeypatch) -> list[dict]:
+    handler = _load_handler()
+    monkeypatch.setattr(handler, "CHUNK", 3)
+    paths = {}
+    for name, data in files.items():
+        path = tmp_path / "uretilen" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        paths[name] = path
+    return list(handler.stream_files(paths, meta))
+
+
+def manifest_of(body: dict) -> tuple[dict, list[str]]:
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(body["input"]["package_b64"]))) as archive:
+        return json.loads(archive.read("manifest.json")), archive.namelist()
 
 
 def test_cloud_job_stays_on_one_worker(tmp_path: Path, monkeypatch, fake_gemini):
@@ -964,36 +1070,7 @@ def test_cloud_job_stays_on_one_worker(tmp_path: Path, monkeypatch, fake_gemini)
         "usd_try": "10",
         "cloud_warn_tl": "1",
     }})
-    state = {"status": "IN_QUEUE", "cancel": 0}
-
-    def fake_runpod(method, url, key, body=None, timeout=90):
-        assert key == "rk"
-        if url.endswith("/run"):
-            state["package"] = body["input"]["package_b64"]
-            return {"id": "job-1", "status": "IN_QUEUE"}
-        if "/cancel/" in url:
-            state["cancel"] += 1
-            return {"status": "CANCELLED"}
-        if state["status"] == "COMPLETED":
-            return {
-                "status": "COMPLETED",
-                "executionTime": 3_600_000,
-                "output": {
-                    "duration_sec": 12.5,
-                    "files": {
-                        "final.mp4": base64.b64encode(b"fake-mp4").decode(),
-                        "kapak.jpg": base64.b64encode(b"fake-jpg").decode(),
-                        "senaryo.txt": "Sahne",
-                        "baslik_aciklama.txt": "Baslik",
-                        "altyazi.srt": "1\n",
-                    },
-                },
-            }
-        if state["status"] == "FAILED":
-            return {"status": "FAILED", "error": "GPU yok"}
-        return {"status": state["status"]}
-
-    monkeypatch.setattr(cloud, "request", fake_runpod)
+    state = fake_runpod_state(monkeypatch)
     sent = client.post(f"/api/videos/{vid}/cloud").json()
     assert sent["status"] == "buluta_gonderildi" and sent["worker"] == "runpod"
     assert sent["est_cost_tl"] > 0
@@ -1015,10 +1092,14 @@ def test_cloud_job_stays_on_one_worker(tmp_path: Path, monkeypatch, fake_gemini)
     cloud.tick()
     queued = client.get(f"/api/videos/{vid}").json()
     assert queued["cloud_job_id"] == "job-1" and queued["status"] == "buluta_gonderildi"
-    with zipfile.ZipFile(io.BytesIO(base64.b64decode(state["package"]))) as archive:
-        manifest = json.loads(archive.read("manifest.json"))
-        assert manifest["version"] == 1 and manifest["video_id"] == vid
-        assert any(name.startswith("images/") for name in archive.namelist())
+    manifest, names = manifest_of(state["runs"][0])
+    assert manifest["version"] == 2 and manifest["task"] == "video" and manifest["video_id"] == vid
+    assert any(name.startswith("images/") for name in names) and any(name.startswith("refs/") for name in names)
+    assert not any(name.startswith("loras/") for name in names)
+    # Video istemleri gönderimden önce laptopta yazılır; Gemini anahtarı buluta gitmez.
+    assert all(s["video_prompt"] for s in manifest["scenes"] if s["kind"] == "video")
+    assert not any("key" in field or "token" in field for field in manifest)
+    assert state["runs"][0]["policy"]["executionTimeout"] >= 30 * 60_000
 
     laptop = ready_video(wf["id"], "Laptop ayısı")
     assert client.post(f"/api/videos/{laptop}/start").json()["worker"] == "laptop"
@@ -1027,7 +1108,23 @@ def test_cloud_job_stays_on_one_worker(tmp_path: Path, monkeypatch, fake_gemini)
     assert client.get(f"/api/videos/{vid}").json()["status"] == "buluta_gonderildi"
     client.post(f"/api/videos/{laptop}/cancel")
 
+    items = stream_items(tmp_path, {
+        "final.mp4": b"fake-mp4", "kapak.jpg": b"fake-jpg", "senaryo.txt": "Sahne".encode(),
+        "baslik_aciklama.txt": b"Baslik", "altyazi.srt": b"1\n", "sahneler/sahne_01.mp4": b"klip",
+        "ses/replik_01.wav": b"ses",
+    }, {"duration_sec": 12.5}, monkeypatch)
+    state["status"] = "IN_PROGRESS"
+    state["items"] = [{"type": "progress", "stage": "klip", "progress": 0.5}, *items[:4]]
+    cloud.tick()
+    running = client.get(f"/api/videos/{vid}").json()
+    assert running["status"] == "buluta_gonderildi" and running["stage"] == "klip" and running["progress"] == 0.525
+
+    # Bitti ama bir parça henüz gelmedi: hata değil, sonraki yoklamada tamamlanır.
     state["status"] = "COMPLETED"
+    state["items"] = items[4:-3] + items[-2:]
+    cloud.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "buluta_gonderildi"
+    state["items"] = [items[-3]]
     cloud.tick()
     done = client.get(f"/api/videos/{vid}").json()
     assert done["status"] == "tamamlandi" and done["worker"] == "runpod"
@@ -1035,7 +1132,11 @@ def test_cloud_job_stays_on_one_worker(tmp_path: Path, monkeypatch, fake_gemini)
     assert done["duration_sec"] == 12.5
     folder = Path(done["output_path"])
     assert (folder / "final.mp4").read_bytes() == b"fake-mp4"
+    assert (folder / "sahneler" / "sahne_01.mp4").read_bytes() == b"klip"
+    assert (folder / "ses" / "replik_01.wav").read_bytes() == b"ses"
+    assert any(p.suffix == ".png" for p in (folder / "sahneler").iterdir())  # görseller laptoptan
     assert worker.AI_NOTICE["en"] in (folder / "baslik_aciklama.txt").read_text(encoding="utf-8")
+    assert not cloud.staging_dir("job-1").exists()
     board = client.get("/api/dashboard").json()
     assert board["month_cloud_cost_tl"] == 20 and board["cloud_warn"] is True
 
@@ -1053,6 +1154,71 @@ def test_cloud_job_stays_on_one_worker(tmp_path: Path, monkeypatch, fake_gemini)
     paused = client.post(f"/api/videos/{other}/pause").json()
     assert paused["status"] == "duraklatildi" and state["cancel"] == 1
     client.post(f"/api/videos/{other}/cancel")
+    client.put("/api/settings", json={"clear": ["runpod_api_key"]})
+
+
+def test_lora_trained_in_cloud_then_used_for_scenes(tmp_path: Path, monkeypatch, fake_gemini, fake_comfy):
+    monkeypatch.setattr(comfy_process, "MODELS", tmp_path / "comfy_models")
+    character = make_character("Loralı")
+    cid = character["id"]
+    assert character["lora_status"] == "" and character["lora_estimate"]["minutes"] > 0
+    assert client.post(f"/api/characters/{cid}/lora").status_code == 422  # RunPod ayarı yok
+
+    client.put("/api/settings", json={"values": {
+        "runpod_api_key": "rk", "runpod_endpoint_id": "abc123", "runpod_hourly_usd": "2", "usd_try": "10",
+    }})
+    state = fake_runpod_state(monkeypatch)
+    started = client.post(f"/api/characters/{cid}/lora").json()
+    assert started["lora_status"] == "egitiliyor" and started["lora_trigger"] == f"vschar{cid}"
+    assert client.post(f"/api/characters/{cid}/lora").status_code == 409
+
+    cloud.tick()
+    manifest, names = manifest_of(state["runs"][0])
+    assert manifest["task"] == "lora" and manifest["trigger"] == f"vschar{cid}"
+    assert manifest["caption"].startswith(f"vschar{cid}") and manifest["images"] and set(manifest["images"]) <= set(names)
+    assert state["runs"][0]["policy"]["executionTimeout"] == cloud.LORA_TIMEOUT_MS
+    state["status"] = "IN_PROGRESS"
+    state["items"] = [{"type": "progress", "stage": "egitim", "progress": 0.4}]
+    cloud.tick()
+    assert client.get(f"/api/characters/{cid}").json()["lora_progress"] == 0.4
+
+    state["status"] = "COMPLETED"
+    state["items"] = stream_items(tmp_path, {"lora.safetensors": b"LORA-AGIRLIK"}, {"trigger": f"vschar{cid}"}, monkeypatch)
+    cloud.tick()
+    ready = client.get(f"/api/characters/{cid}").json()
+    assert ready["lora_status"] == "hazir" and ready["lora_cost_tl"] == 20 and ready["lora_progress"] is None
+    assert (UPLOAD_DIR / ready["lora_path"]).read_bytes() == b"LORA-AGIRLIK"
+    assert client.get("/api/dashboard").json()["month_cloud_cost_tl"] >= 20
+
+    # Hazır LoRA sahne görselinde IP-Adapter yerine kullanılır; tetik sözcüğü istemin başındadır.
+    wf = complete_workflow(cid, str(tmp_path))
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Lora", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    client.post(f"/api/videos/{vid}/approve-story")
+    make_images()
+    with_lora = [job for job in fake_comfy["renders"] if job.lora]
+    assert with_lora and all(job.reference is None and job.prompt.startswith(f"vschar{cid}, ") for job in with_lora)
+    installed = tmp_path / "comfy_models" / "loras" / with_lora[0].lora
+    assert installed.read_bytes() == b"LORA-AGIRLIK"
+    workflow = comfy.build_workflow(with_lora[0], None)
+    assert workflow["char_lora"]["inputs"]["lora_name"] == with_lora[0].lora
+    assert workflow["sample"]["inputs"]["model"] == ["char_lora", 0]
+
+    cleared = client.delete(f"/api/characters/{cid}/lora").json()
+    assert cleared["lora_status"] == "" and cleared["lora_path"] is None
+    assert not (UPLOAD_DIR / ready["lora_path"]).exists()
+
+    # Eğitim iptali uzaktaki işi durdurur; hata durumu kullanıcıya gösterilir.
+    client.post(f"/api/characters/{cid}/lora")
+    cloud.tick()
+    canceled = client.delete(f"/api/characters/{cid}/lora").json()
+    assert canceled["lora_status"] == "" and state["cancel"] == 1
+    client.post(f"/api/characters/{cid}/lora")
+    cloud.tick()
+    state["status"] = "FAILED"
+    cloud.tick()
+    failed = client.get(f"/api/characters/{cid}").json()
+    assert failed["lora_status"] == "hata" and "GPU yok" in failed["lora_error"]
     client.put("/api/settings", json={"clear": ["runpod_api_key"]})
 
 

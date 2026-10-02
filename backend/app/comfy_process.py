@@ -7,6 +7,7 @@ ComfyUI ilk görsel işinde açılır (laptopta boşuna RAM tutmasın). Ayrıca 
 import logging
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -17,8 +18,10 @@ from app.db import DATA_DIR, ROOT_DIR
 
 log = logging.getLogger("videostudio.comfy")
 
+WINDOWS = sys.platform == "win32"
 PORTABLE = Path(os.environ.get("VS_COMFY_DIR", ROOT_DIR / "engines" / "ComfyUI_windows_portable"))
-PYTHON = PORTABLE / "python_embeded" / "python.exe"
+# Bulut imajında (Linux) ComfyUI kendi sanal ortamındadır; yolu VS_COMFY_PYTHON verir.
+PYTHON = Path(os.environ.get("VS_COMFY_PYTHON", PORTABLE / "python_embeded" / "python.exe"))
 MAIN = PORTABLE / "ComfyUI" / "main.py"
 MODELS = PORTABLE / "ComfyUI" / "models"
 START_TIMEOUT = 180
@@ -60,7 +63,7 @@ def ensure_running(base: str) -> None:
             _process = subprocess.Popen(
                 [
                     str(PYTHON), "-s", str(MAIN),
-                    "--windows-standalone-build",
+                    *(["--windows-standalone-build"] if WINDOWS else []),
                     "--listen", "127.0.0.1",
                     "--port", str(port),
                     "--disable-auto-launch",
@@ -95,9 +98,16 @@ def stop() -> None:
     global _process
     if _process is None or _process.poll() is not None:
         return
-    subprocess.run(
-        ["taskkill", "/pid", str(_process.pid), "/T", "/F"],
-        capture_output=True,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    if WINDOWS:
+        subprocess.run(
+            ["taskkill", "/pid", str(_process.pid), "/T", "/F"],
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    else:
+        _process.terminate()
+        try:
+            _process.wait(15)
+        except subprocess.TimeoutExpired:
+            _process.kill()
     _process = None

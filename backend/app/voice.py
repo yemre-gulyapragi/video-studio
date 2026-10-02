@@ -22,7 +22,8 @@ from app.db import DATA_DIR, ROOT_DIR
 log = logging.getLogger("videostudio.voice")
 
 VOICE_DIR = Path(os.environ.get("VS_VOICE_DIR", ROOT_DIR / "engines" / "voice"))
-PYTHON = VOICE_DIR / "venv" / "Scripts" / "python.exe"
+_VENV_PYTHON = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+PYTHON = Path(os.environ.get("VS_VOICE_PYTHON", VOICE_DIR.joinpath("venv", *_VENV_PYTHON)))
 RUNNER = ROOT_DIR / "backend" / "sidecar" / "voice_runner.py"
 MODELS_DIR = VOICE_DIR / "models"
 MANIFEST = json.loads((RUNNER.parent / "models.json").read_text(encoding="utf-8"))
@@ -50,9 +51,22 @@ def model_status() -> dict[str, bool]:
     return {key: ready(spec) for key, spec in MANIFEST.items()}
 
 
+def _cuda_lib_path() -> dict[str, str]:
+    """Linux'ta faster-whisper cuBLAS/cuDNN'i ses ortamının NVIDIA paketlerinden bulur.
+
+    Yol yalnızca ses sürecine verilir; genel olsaydı ComfyUI'nin torch'u yanlış cuDNN'i yüklerdi.
+    """
+    if os.name == "nt":
+        return {}
+    dirs = sorted(str(p) for p in PYTHON.parent.parent.glob("lib/python3*/site-packages/nvidia/*/lib"))
+    existing = os.environ.get("LD_LIBRARY_PATH", "")
+    return {"LD_LIBRARY_PATH": os.pathsep.join(d for d in [*dirs, existing] if d)}
+
+
 def _env() -> dict[str, str]:
     return {
         **os.environ,
+        **_cuda_lib_path(),
         "VS_VOICE_MODELS": str(MODELS_DIR),
         "HF_HOME": str(VOICE_DIR / "hf"),
         "HF_HUB_OFFLINE": "1",

@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from app import imaging, voice
+from app import cloud, imaging, voice
 from app.db import UPLOAD_DIR, get_session
 from app.files import AUDIO_TYPES, IMAGE_TYPES, delete_file, save_upload
-from app.models import Character, CharacterCandidate, CharacterImage, Workflow, WorkflowCharacter
+from app.models import Character, CharacterCandidate, CharacterImage, Expense, Workflow, WorkflowCharacter
 from app.validation import character_missing
 
 router = APIRouter(prefix="/api/characters", tags=["karakterler"])
@@ -29,8 +29,11 @@ def serialize(session: Session, c: Character) -> dict:
     candidates = session.exec(
         select(CharacterCandidate).where(CharacterCandidate.character_id == c.id).order_by(CharacterCandidate.id)
     ).all()
+    minutes, cost = cloud.lora_estimate(session)
     return {
         **c.model_dump(),
+        "lora_progress": cloud.lora_progress.get(c.id),
+        "lora_estimate": {"minutes": minutes, "cost_tl": cost},
         "images": [{"id": i.id, "path": i.path} for i in images],
         "candidates": [
             {"id": k.id, "style": k.style, "seed": k.seed, "path": k.path, "status": k.status, "error": k.error}
@@ -91,10 +94,46 @@ def delete_character(character_id: int, session: Session = Depends(get_session))
     for wf in session.exec(select(Workflow).where(Workflow.narrator_character_id == c.id)):
         wf.narrator_character_id = None
         session.add(wf)
+    # Harcama aylık toplamda kalır; yalnızca karakter bağı kopar.
+    for expense in session.exec(select(Expense).where(Expense.character_id == c.id)):
+        expense.character_id = None
+        session.add(expense)
+    if c.lora_job_id:
+        cloud.cancel_lora(session, c)
     delete_file(c.voice_path)
+    delete_file(c.lora_path)
     session.delete(c)
     session.commit()
     return {"ok": True}
+
+
+@router.post("/{character_id}/lora")
+def train_lora(character_id: int, session: Session = Depends(get_session)):
+    """Karakter LoRA'sını bulutta eğitir (ücretli). Bitince sahne görsellerinde kendiliğinden kullanılır."""
+    c = get_or_404(session, character_id)
+    if c.lora_status == "egitiliyor":
+        raise HTTPException(409, "Bu karakterin LoRA eğitimi zaten sürüyor")
+    try:
+        cloud.start_lora(session, c)
+    except cloud.CloudError as exc:
+        raise HTTPException(422, str(exc))
+    session.refresh(c)
+    return serialize(session, c)
+
+
+@router.delete("/{character_id}/lora")
+def delete_lora(character_id: int, session: Session = Depends(get_session)):
+    """Süren eğitimi iptal eder (varsa eski LoRA kalır); eğitim yoksa LoRA'yı siler."""
+    c = get_or_404(session, character_id)
+    if c.lora_status == "egitiliyor":
+        cloud.cancel_lora(session, c)
+    else:
+        delete_file(c.lora_path)
+        c.lora_path, c.lora_status, c.lora_error = None, "", ""
+        session.add(c)
+        session.commit()
+    session.refresh(c)
+    return serialize(session, c)
 
 
 @router.post("/{character_id}/images")

@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Button, Card, ErrorText, Field, PageHeader } from "@/components/ui";
+import { Button, Card, ErrorText, Field, PageHeader, Progress } from "@/components/ui";
 import { api, fileUrl } from "@/lib/api";
 import type { Character } from "@/lib/types";
 
@@ -43,6 +43,54 @@ function VoicePreview({ characterId }: { characterId: number }) {
     </div>
   );
 }
+function LoraCard({ character, run }: { character: Character; run: (action: () => Promise<Character>) => Promise<unknown> }) {
+  const status = character.lora_status;
+  const training = status === "egitiliyor";
+  const est = character.lora_estimate;
+  const train = () => {
+    const note = status === "hazir" ? "Var olan LoRA yenisiyle değişir. " : "";
+    if (!confirm(`${note}LoRA bulutta eğitilir (RunPod, ücretli): yaklaşık ${est.minutes} dk, tahmini ${est.cost_tl.toFixed(2)} TL. Başlatılsın mı?`)) return;
+    void run(() => api.post<Character>(`/api/characters/${character.id}/lora`));
+  };
+  const remove = () => {
+    const text = training ? "Süren eğitim iptal edilsin mi? Başlamışsa geçen süre faturalanır." : "LoRA silinsin mi?";
+    if (confirm(text)) void run(() => api.del<Character>(`/api/characters/${character.id}/lora`));
+  };
+  return (
+    <Card className="flex flex-col gap-3">
+      <div className="text-sm text-slate-300">
+        LoRA (isteğe bağlı){status === "hazir" && <span className="text-emerald-300"> · hazır</span>}
+        {training && <span className="text-violet-300"> · bulutta eğitiliyor</span>}
+      </div>
+      {training && (
+        <div className="flex items-center gap-3">
+          <Progress value={character.lora_progress ?? 0} />
+          <span className="w-12 text-right text-sm">{Math.round((character.lora_progress ?? 0) * 100)}%</span>
+        </div>
+      )}
+      {status === "hata" && <p className="text-sm text-rose-400">{character.lora_error}</p>}
+      <div className="flex flex-wrap gap-2">
+        {!training && (
+          <Button onClick={train} disabled={character.images.length === 0}>
+            {status === "hazir" ? "Yeniden eğit" : "LoRA eğit"} (bulut, ~{est.cost_tl.toFixed(2)} TL)
+          </Button>
+        )}
+        {(training || status === "hazir") && (
+          <Button variant="danger" onClick={remove}>
+            {training ? "Eğitimi iptal et" : "LoRA'yı sil"}
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-slate-500">
+        Referans görsellerden bir kere eğitilir ve sahne görsellerinde karakteri en tutarlı tutan yoldur. Hazır olunca sahne
+        görselleri IP-Adapter yerine bunu kullanır (tetik sözcüğü {character.lora_trigger || `vschar${character.id}`}). Farklı açılardan
+        4-10 görsel en iyisidir. Sonuç uygulama açıkken iner.
+        {character.lora_cost_tl > 0 && ` Bu karakter için harcanan: ${character.lora_cost_tl.toFixed(2)} TL.`}
+      </p>
+    </Card>
+  );
+}
+
 const EMPTY: Form = { name: "", personality: "", description: "", creation_method: "foto" };
 
 export default function CharacterForm() {
@@ -90,13 +138,14 @@ export default function CharacterForm() {
   };
 
   const pending = Boolean(saved?.candidates.some((k) => k.status === "bekliyor" || k.status === "uretiliyor"));
+  const training = saved?.lora_status === "egitiliyor";
   useEffect(() => {
-    if (!pending || !saved) return;
+    if (!(pending || training) || !saved) return;
     const timer = setInterval(() => {
       void api.get<Character>(`/api/characters/${saved.id}`).then(setSaved);
-    }, 2000);
+    }, pending ? 2000 : 4000);
     return () => clearInterval(timer);
-  }, [pending, saved?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pending, training, saved?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const generateCandidates = async () => {
     if (!saved) return;
@@ -153,7 +202,6 @@ export default function CharacterForm() {
           <Field label="Kişilik" hint="Hikaye yazılırken kullanılır.">
             <textarea rows={3} className="input" value={form.personality} onChange={(e) => set("personality", e.target.value)} />
           </Field>
-          <p className="text-xs text-slate-500">LoRA isteğe bağlıdır; bulutta bir kere, ücretli eğitilir (ileriki bir faz).</p>
         </Card>
 
         <div className="flex flex-col gap-6">
@@ -277,6 +325,8 @@ export default function CharacterForm() {
             </p>
             {saved?.voice_path && <VoicePreview characterId={saved.id} />}
           </Card>
+
+          {saved && <LoraCard character={saved} run={run} />}
         </div>
       </div>
     </>

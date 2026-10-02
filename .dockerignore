@@ -1,0 +1,12 @@
+.git
+.venv
+.cursor
+data
+engines
+desktop
+frontend
+**/__pycache__
+**/*.pyc
+backend/.pytest_cache
+backend/tests
+*.log

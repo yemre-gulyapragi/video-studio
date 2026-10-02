@@ -35,7 +35,7 @@ export default function Sidebar() {
           {item.label}
         </Link>
       ))}
-      <div className="mt-auto px-3 text-xs text-slate-500">Faz 7 · güç yönetimi</div>
+      <div className="mt-auto px-3 text-xs text-slate-500">Faz 8 · bulut imajı ve LoRA</div>
     </nav>
   );
 }

@@ -499,10 +499,8 @@ def tick() -> bool:
         session.add(worker)
         session.commit()
         video_id = v.id if v else None
-        if video_id is None:
-            cloud_pending = session.exec(select(Video).where(Video.status == "buluta_gonderildi")).first()
-            if not cloud_pending:
-                power.queue_finished(settings)
+        if video_id is None and not cloud_pending(session):
+            power.queue_finished(settings)
     if video_id is None:
         return False
     comfy_process.lower_priority()
@@ -519,12 +517,19 @@ def tick() -> bool:
     return True
 
 
+def cloud_pending(session: Session) -> bool:
+    """Buluttan inecek video veya LoRA var mı."""
+    return (
+        session.exec(select(Video).where(Video.status == "buluta_gonderildi")).first() is not None
+        or session.exec(select(Character).where(Character.lora_status == "egitiliyor")).first() is not None
+    )
+
+
 def awake_needed() -> bool:
     """Laptop üretiyorsa veya bulut sonucu inecekse Windows uykuya geçmesin."""
     with Session(engine) as session:
-        return session.exec(
-            select(Video).where(Video.status.in_((*LAPTOP_ACTIVE, "buluta_gonderildi")))
-        ).first() is not None
+        laptop = session.exec(select(Video).where(Video.status.in_(LAPTOP_ACTIVE))).first() is not None
+        return laptop or cloud_pending(session)
 
 
 async def run_forever() -> None:

@@ -67,6 +67,13 @@ export type Character = {
   creation_method: "foto" | "tarif";
   voice_path: string | null;
   lora_path: string | null;
+  lora_status: "" | "egitiliyor" | "hazir" | "hata";
+  lora_trigger: string;
+  lora_job_id: string;
+  lora_error: string;
+  lora_cost_tl: number;
+  lora_progress: number | null;
+  lora_estimate: { minutes: number; cost_tl: number };
   prompt_en: string;
   images: { id: number; path: string }[];
   candidates: Candidate[];
