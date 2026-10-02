@@ -23,7 +23,7 @@ from sqlmodel import Session, select
 
 from app import comfy, comfy_process, gpu, lips, media, options, power, subtitles, video_gen, voice
 from app.db import UPLOAD_DIR, engine
-from app.models import Character, Scene, Video, Worker, Workflow, now
+from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
 
 log = logging.getLogger("videostudio.worker")
@@ -85,6 +85,13 @@ def scene_slots(wf: Workflow, scenes: list[Scene]) -> list[media.Slot]:
 def upload_path(rel: str | None) -> Path | None:
     path = UPLOAD_DIR / rel if rel else None
     return path if path and path.is_file() else None
+
+
+def reference_images(session: Session, character_id: int | None) -> list[str]:
+    if not character_id:
+        return []
+    rows = session.exec(select(CharacterImage).where(CharacterImage.character_id == character_id))
+    return [str(path) for row in rows if (path := upload_path(row.path))]
 
 
 def voice_for(session: Session, wf: Workflow, scene: Scene) -> Path | None:
@@ -318,6 +325,8 @@ class Job:
                 "audio_start": media.LEAD,
                 "duration": s.audio_duration,
                 "out": str(folder / f"sahne_{s.order:02d}_dudak.mp4"),
+                # Karede birden fazla yüz varsa konuşanı bulmak için.
+                "refs": reference_images(session, s.speaker_character_id),
             }
             for s in talking
         ]

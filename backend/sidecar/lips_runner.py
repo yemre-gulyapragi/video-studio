@@ -11,7 +11,9 @@ Yüz YuNet ile kare kare bulunur. MuseTalk'un kendi hazırlığındaki DWPose, S
 kullanılmaz; kırpma YuNet noktalarından, karıştırma maskesi yüz geometrisinden çıkarılır.
 Çizgi ve hayvan karakterlerde YuNet'in kutusu iş görür ama noktaları güvenilmez; ağız, kutunun alt
 yarısındaki ince-geniş koyu çizgiden bulunur, kaçırılan kısa aralıklar komşu karelerden doldurulur.
-Lisanslar: MuseTalk MIT, sd-vae-ft-mse MIT, whisper-tiny Apache 2.0, YuNet MIT.
+Karede birden fazla yüz varsa konuşan karakterin referans görseline en çok benzeyen yüz seçilir
+(gerçekçide SFace yüz kimliği, çizgi/3D'de renk dağılımı) ve sonraki karelerde konumundan izlenir.
+Lisanslar: MuseTalk MIT, sd-vae-ft-mse MIT, whisper-tiny Apache 2.0, YuNet MIT, SFace Apache 2.0.
 Sonuçlar voice_runner gibi stdout'a "@@ " önekli JSON satırları olarak yazılır.
 """
 
@@ -32,20 +34,170 @@ DETECT_SIDE = 640  # yüz bulma bu boyuta küçültülmüş karede yapılır
 RAMP = 4  # konuşma başında ve sonunda kaç karede yumuşak geçiş
 BATCH = 8
 MIN_FACE_SHARE = 0.3  # konuşma karelerinin bu kadarında yüz yoksa klip olduğu gibi kalır
+# Konuşanın referansına benzerlik (SFace kosinüs veya renk korelasyonu) bunun altındaysa karedeki yüz başkasınındır.
+# Denemede aynı karakter ~0.8, farklı karakter ~0.0 verdi.
+MIN_MATCH = 0.1
 SR = 16000
 
 
-class FaceTracker:
-    """En büyük yüzü izler; bir iki karelik kaçırmada son konumu tutar, titreme olmasın diye yumuşatır."""
+def face_detector(threshold: float):
+    import cv2
 
-    def __init__(self, threshold: float, pick: str = "size", sides: tuple[int, ...] = (DETECT_SIDE,)):
+    model = model_dir("face") / "face_detection_yunet_2023mar.onnx"
+    return cv2.FaceDetectorYN.create(str(model), "", (320, 320), threshold, 0.3, 50)
+
+
+def find_faces(detector, frame: np.ndarray, side: int) -> np.ndarray:
+    """YuNet bulguları tam boy koordinatta (satır başına 15 değer)."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    scale = min(1.0, side / max(h, w))
+    small = cv2.resize(frame, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else frame
+    detector.setInputSize((small.shape[1], small.shape[0]))
+    _, faces = detector.detect(small)
+    if faces is None or len(faces) == 0:
+        return np.zeros((0, 15))
+    faces = faces[:, :15].astype(np.float64)
+    faces[:, :14] /= scale
+    return faces
+
+
+class Speaker:
+    """Birden fazla yüzlü karede konuşan karakteri seçer.
+
+    Referans görsellerdeki yüzle karşılaştırılır: gerçekçide SFace yüz kimliği (model kuruluysa),
+    çizgi/3D'de yüz ve saçı kapsayan bölgenin renk dağılımı. Seçilen yüz sonraki karelerde konumundan
+    izlenir; izlenen yüz kaybolursa yeniden karşılaştırılır.
+    """
+
+    def __init__(self, refs: list[str], identity: bool):
         import cv2
 
+        self.recognizer = None
+        sface = model_dir("face_id") / "face_recognition_sface_2021dec.onnx"
+        if identity and sface.is_file():
+            self.recognizer = cv2.FaceRecognizerSF.create(str(sface), "")
+        detector = face_detector(0.3)
+        self.refs: list[tuple[np.ndarray | None, np.ndarray]] = []
+        for path in refs:
+            image = cv2.imread(path)
+            if image is None:
+                continue
+            for side in (DETECT_SIDE, 960):
+                faces = find_faces(detector, image, side)
+                if len(faces):
+                    face = max(faces, key=lambda f: f[2] * f[3])
+                    self.refs.append((self._feature(image, face), self._colors(image, face)))
+                    break
+        self.anchor: np.ndarray | None = None
+        self.absent = False
+
+    def __bool__(self) -> bool:
+        return bool(self.refs)
+
+    def _feature(self, image: np.ndarray, face: np.ndarray) -> np.ndarray | None:
+        if self.recognizer is None:
+            return None
+        return self.recognizer.feature(self.recognizer.alignCrop(image, face.astype(np.float32)))
+
+    @staticmethod
+    def _colors(image: np.ndarray, face: np.ndarray) -> np.ndarray:
+        import cv2
+
+        x, y, w, h = face[:4]
+        H, W = image.shape[:2]
+        # Saç, kulak ve tüy rengi de kimliğin parçası: kutu yukarı ve yanlara genişletilir.
+        x0, x1 = int(max(x - 0.25 * w, 0)), int(min(x + 1.25 * w, W))
+        y0, y1 = int(max(y - 0.4 * h, 0)), int(min(y + h, H))
+        hsv = cv2.cvtColor(image[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [30, 16], [0, 180, 0, 256])
+        return cv2.normalize(hist, hist).flatten()
+
+    def similarity(self, frame: np.ndarray, face: np.ndarray) -> float:
+        import cv2
+
+        colors = self._colors(frame, face)
+        feature = self._feature(frame, face) if self.recognizer is not None and face[14] >= 0.6 else None
+        best = -1.0
+        for ref_feature, ref_colors in self.refs:
+            if feature is not None and ref_feature is not None:
+                score = float(self.recognizer.match(feature, ref_feature, cv2.FaceRecognizerSF_FR_COSINE))
+            else:
+                score = float(cv2.compareHist(colors, ref_colors, cv2.HISTCMP_CORREL))
+            best = max(best, score)
+        return best
+
+    def locate(self, path: str, first: int, last: int, samples: int = 12) -> None:
+        """Konuşma boyunca örnek karelerdeki yüzleri konumlarına göre gruplar; referansa ortalamada en çok
+        benzeyen grup konuşandır. Tek karede karar verilmez: bir karede konuşanın yüzü bulunamayıp yalnızca
+        diğer karakter bulunabilir."""
+        import cv2
+
+        detector = face_detector(0.3)
+        cap = cv2.VideoCapture(path)
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        lo, hi = max(first, 0), min(last, total - 1)
+        groups: list[dict] = []
+        try:
+            for index in sorted({int(v) for v in np.linspace(lo, max(hi, lo), samples)}):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, index)
+                ok, frame = cap.read()
+                if not ok:
+                    continue
+                seen: list[np.ndarray] = []
+                for side in (DETECT_SIDE, 960):
+                    for face in find_faces(detector, frame, side):
+                        center = face[:2] + face[2:4] / 2
+                        if all(np.hypot(*(center - s[:2])) > 0.3 * s[2] for s in seen):
+                            seen.append(np.array([*center, face[2]]))
+                            self._add(groups, center, face[2], self.similarity(frame, face))
+        finally:
+            cap.release()
+        if not groups:
+            return
+        biggest = max(g["w"] for g in groups)
+        # Arka plandaki çok küçük bulgular (yaprak, kuyruk ucu) karakter sayılmaz.
+        groups = [g for g in groups if g["w"] >= 0.4 * biggest and len(g["scores"]) >= 2] or groups
+        best = max(groups, key=lambda g: float(np.mean(g["scores"])))
+        if float(np.mean(best["scores"])) < MIN_MATCH:
+            self.absent = True  # bulunan yüzler başka karakterlere ait; konuşanın yüzü bulunamadı
+            return
+        self.anchor = np.array([*best["center"], best["w"]])
+
+    @staticmethod
+    def _add(groups: list[dict], center: np.ndarray, width: float, score: float) -> None:
+        for g in groups:
+            if np.hypot(*(center - g["center"])) <= 0.5 * g["w"]:
+                n = len(g["scores"])
+                g["center"] = (g["center"] * n + center) / (n + 1)
+                g["w"] = (g["w"] * n + width) / (n + 1)
+                g["scores"].append(score)
+                return
+        groups.append({"center": center.astype(np.float64), "w": float(width), "scores": [score]})
+
+    def pick(self, faces: np.ndarray) -> np.ndarray | None:
+        """İzlenen konuşanın yakınındaki yüz; yoksa None (kalan yüzler başkasınındır)."""
+        ax, ay, aw = self.anchor
+        centers = faces[:, :2] + faces[:, 2:4] / 2
+        dist = np.hypot(centers[:, 0] - ax, centers[:, 1] - ay)
+        near = int(np.argmin(dist))
+        return faces[near] if dist[near] <= 0.6 * aw else None
+
+    def chosen(self, face: np.ndarray) -> None:
+        self.anchor = np.array([face[0] + face[2] / 2, face[1] + face[3] / 2, face[2]])
+
+
+class FaceTracker:
+    """Yüzü izler (konuşan bilinmiyorsa en büyük/en emin); kısa kaçırmada son konumu tutar, yumuşatır."""
+
+    def __init__(self, threshold: float, pick: str = "size", sides: tuple[int, ...] = (DETECT_SIDE,),
+                 speaker: Speaker | None = None):
         self.sides = sides
-        model = model_dir("face") / "face_detection_yunet_2023mar.onnx"
-        self.detector = cv2.FaceDetectorYN.create(str(model), "", (320, 320), threshold, 0.3, 50)
+        self.detector = face_detector(threshold)
         # size: en büyük yüz (gerçek insan); score: en emin bulgu (çizgi karakterde kuyruk/kulak da yüz sanılabiliyor)
         self.key = (lambda f: f[14]) if pick == "score" else (lambda f: f[2] * f[3])
+        self.speaker = speaker if speaker else None
         self.face: np.ndarray | None = None
         self.missed = 0
 
@@ -53,20 +205,17 @@ class FaceTracker:
         """Tek karede yüz: x, y, w, h, sağ göz, sol göz, burun, ağzın sağ ve sol köşesi, skor (tam boy koordinat).
 
         Boyutlar sırayla denenir (yakın planda küçük, geniş planda büyük kare iyi); verify'dan geçen ilk yüz döner.
+        Konuşan biliniyorsa yalnızca onun yüzü denenir.
         """
-        import cv2
-
-        h, w = frame.shape[:2]
+        tracking = self.speaker is not None and self.speaker.anchor is not None
         for side in self.sides:
-            scale = min(1.0, side / max(h, w))
-            small = cv2.resize(frame, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else frame
-            self.detector.setInputSize((small.shape[1], small.shape[0]))
-            _, faces = self.detector.detect(small)
-            if faces is None or len(faces) == 0:
+            faces = find_faces(self.detector, frame, side)
+            if not len(faces):
                 continue
-            face = max(faces, key=self.key)[:15].astype(np.float64)
-            face[:14] /= scale
-            if verify(face):
+            face = self.speaker.pick(faces) if tracking else max(faces, key=self.key)
+            if face is not None and verify(face):
+                if tracking:
+                    self.speaker.chosen(face)
                 return face
         return None
 
@@ -267,7 +416,8 @@ def dark_line_mouth(frame: np.ndarray, face: np.ndarray) -> tuple[float, float, 
     return best[1:] if best else None
 
 
-def mouth_track(path: str, first: int, last: int, fps: float) -> tuple[dict[int, np.ndarray], float]:
+def mouth_track(path: str, first: int, last: int, fps: float,
+                speaker: Speaker | None = None) -> tuple[dict[int, np.ndarray], float]:
     """Konuşma kareleri için ağız konumu. Bulunamayan kısa aralıklar komşulardan doldurulur.
 
     Döner: {kare: (x, y, genişlik)}, ağzın doğrudan bulunduğu karelerin payı.
@@ -275,7 +425,7 @@ def mouth_track(path: str, first: int, last: int, fps: float) -> tuple[dict[int,
     import cv2
 
     # Çizgi karakterler geniş planda küçük kalıyor; daha büyük karede ve düşük eşikle aranır.
-    tracker = FaceTracker(0.3, pick="score", sides=(DETECT_SIDE, 960))
+    tracker = FaceTracker(0.3, pick="score", sides=(DETECT_SIDE, 960), speaker=speaker)
     cap = cv2.VideoCapture(path)
     found: dict[int, np.ndarray] = {}
     try:
@@ -386,11 +536,16 @@ def process(item: dict, ffmpeg: str, model: MuseTalk | None) -> dict:
     first, last = int(start * fps) - 1, int(math.ceil(speech_end * fps)) + 1
 
     musetalk = item["mode"] == "musetalk"
-    tracker = FaceTracker(0.6)
+    speaker = Speaker(item.get("refs") or [], identity=musetalk)
+    if speaker:
+        speaker.locate(item["video"], first, last)
+        if speaker.absent:
+            return {"skipped": True, "note": "Konuşan karakterin yüzü bulunamadı; karedeki yüz başka bir karaktere benziyor"}
+    tracker = FaceTracker(0.6, speaker=speaker)
     windows = model.audio_windows(audio, frames, fps) if musetalk else None
     mouths: dict[int, np.ndarray] = {}
     if not musetalk:
-        mouths, share = mouth_track(item["video"], first, last, fps)
+        mouths, share = mouth_track(item["video"], first, last, fps, speaker)
         if share < MIN_FACE_SHARE:
             return {"skipped": True, "note": f"Ağız bulunamadı (konuşma karelerinin %{round(share * 100)}'inde)"}
         loud = frame_loudness(audio, frames, fps)

@@ -65,5 +65,14 @@
     "files": {
       "face_detection_yunet_2023mar.onnx": 232589
     }
+  },
+  "face_id": {
+    "dir": "sface",
+    "repo": "opencv/face_recognition_sface",
+    "revision": "3d7082438a6e4551e840c9b2bb60b71e8da4b524",
+    "license": "Apache-2.0",
+    "files": {
+      "face_recognition_sface_2021dec.onnx": 38696353
+    }
   }
 }
