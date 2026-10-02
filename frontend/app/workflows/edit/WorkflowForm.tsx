@@ -61,10 +61,10 @@ function Select<T extends string | number>({
   );
 }
 
-export default function WorkflowForm() {
+export default function WorkflowForm({ home = false }: { home?: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
-  const id = params.get("id");
+  const id = home ? null : params.get("id");
 
   const [options, setOptions] = useState<Options | null>(null);
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -139,9 +139,11 @@ export default function WorkflowForm() {
   return (
     <>
       <PageHeader title={saved ? `Workflow: ${saved.name || "(adsız)"}` : "Yeni workflow"}>
-        <Button variant="ghost" onClick={() => router.push("/workflows/")}>
-          Listeye dön
-        </Button>
+        {!home && (
+          <Button variant="ghost" onClick={() => router.push("/")}>
+            Listeye dön
+          </Button>
+        )}
         <Button onClick={save} disabled={saving}>
           {saving ? "Kaydediliyor..." : "Kaydet"}
         </Button>
@@ -300,7 +302,7 @@ export default function WorkflowForm() {
             <Card className="text-sm text-slate-300">
               <div className="text-xs text-slate-500">Laptop tahmini (video başına)</div>
               <div className="mt-1 text-lg">{formatMinutes(saved.est_minutes)}</div>
-              <p className="mt-2 text-xs text-slate-500">Kaba tahmin. Faz 5&apos;te gerçek ölçümle güncellenecek.</p>
+              <p className="mt-2 text-xs text-slate-500">Bu laptopta ölçülen sürelerden hesaplanır.</p>
             </Card>
           )}
           {saved && (

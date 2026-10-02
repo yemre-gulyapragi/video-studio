@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const ITEMS = [
-  { href: "/", label: "Dashboard" },
-  { href: "/workflows/", label: "Workflow'lar" },
+  { href: "/", label: "Workflow oluştur" },
+  { href: "/dashboard/", label: "Dashboard" },
   { href: "/characters/", label: "Karakter Kütüphanesi" },
   { href: "/music/", label: "Müzik Kütüphanesi" },
   { href: "/queue/", label: "Üretim Kuyruğu" },
@@ -17,7 +17,8 @@ export default function Sidebar() {
   const pathname = usePathname().replace(/\/+$/, "") || "/";
   const isActive = (href: string) => {
     const base = href.replace(/\/+$/, "") || "/";
-    return base === "/" ? pathname === "/" : pathname === base || pathname.startsWith(`${base}/`);
+    if (base === "/") return pathname === "/" || pathname.startsWith("/workflows");
+    return pathname === base || pathname.startsWith(`${base}/`);
   };
 
   return (
