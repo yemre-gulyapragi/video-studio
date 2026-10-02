@@ -487,6 +487,11 @@ Bilgisayar gece boyunca açık kalamayacağı için:
 - Harcama takibi ve dashboard uyarısı (otomatik kesme yok)
 - Telegram'dan hikaye onayı (laptop açıkken)
 
+### Sıradaki iş (3 Ekim 2026'da yapılacak) – Açılış ekranı: önce workflow
+- Uygulama açılınca ilk ekran **workflow oluşturma** olur (bugün Dashboard açılıyor).
+- Sol menüde en üstte workflow oluşturma / Workflow'lar yer alır; Dashboard, Karakter Kütüphanesi, Müzik Kütüphanesi, Üretim Kuyruğu, API / Motor Ayarları ve Ayarlar ondan sonra gelir.
+- Daha önce workflow oluşturulduysa aynı ekranda var olan workflow'lar da listelenir; oradan düzenleme veya "Yeni video" ile devam edilir.
+
 ---
 
 ## 19. Konuşulan Fikir ve Karar Listesi
