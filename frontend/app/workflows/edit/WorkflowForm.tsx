@@ -72,7 +72,14 @@ export default function WorkflowForm({ home = false }: { home?: boolean }) {
   const [saved, setSaved] = useState<Workflow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const hasDesktop = useHasDesktop();
+
+  useEffect(() => {
+    if (!justSaved) return;
+    const timer = setTimeout(() => setJustSaved(false), 2500);
+    return () => clearTimeout(timer);
+  }, [justSaved]);
 
   useEffect(() => {
     void getOptions().then(setOptions);
@@ -104,6 +111,7 @@ export default function WorkflowForm({ home = false }: { home?: boolean }) {
         ? await api.put<Workflow>(`/api/workflows/${saved.id}`, form)
         : await api.post<Workflow>("/api/workflows", form);
       setSaved(wf);
+      setJustSaved(true);
       if (!saved) router.replace(`/workflows/edit/?id=${wf.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -145,7 +153,7 @@ export default function WorkflowForm({ home = false }: { home?: boolean }) {
           </Button>
         )}
         <Button onClick={save} disabled={saving}>
-          {saving ? "Kaydediliyor..." : "Kaydet"}
+          {saving ? "Kaydediliyor..." : justSaved ? "Kaydedildi ✓" : "Kaydet"}
         </Button>
       </PageHeader>
 

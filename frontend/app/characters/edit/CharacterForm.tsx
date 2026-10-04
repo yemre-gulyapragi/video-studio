@@ -100,6 +100,13 @@ export default function CharacterForm() {
   const [saved, setSaved] = useState<Character | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [candidateStyle, setCandidateStyle] = useState("3d");
+  const [saveState, setSaveState] = useState<"" | "saving" | "saved">("");
+
+  useEffect(() => {
+    if (saveState !== "saved") return;
+    const timer = setTimeout(() => setSaveState(""), 2500);
+    return () => clearTimeout(timer);
+  }, [saveState]);
 
   useEffect(() => {
     if (!id) return;
@@ -121,9 +128,11 @@ export default function CharacterForm() {
   };
 
   const save = async () => {
+    setSaveState("saving");
     const c = await run(() =>
       saved ? api.put<Character>(`/api/characters/${saved.id}`, form) : api.post<Character>("/api/characters", form),
     );
+    setSaveState(c ? "saved" : "");
     if (c && !saved) router.replace(`/characters/edit/?id=${c.id}`);
   };
 
@@ -168,7 +177,9 @@ export default function CharacterForm() {
             Sil
           </Button>
         )}
-        <Button onClick={save}>Kaydet</Button>
+        <Button onClick={save} disabled={saveState === "saving"}>
+          {saveState === "saving" ? "Kaydediliyor..." : saveState === "saved" ? "Kaydedildi ✓" : "Kaydet"}
+        </Button>
       </PageHeader>
       <ErrorText error={error} />
 
