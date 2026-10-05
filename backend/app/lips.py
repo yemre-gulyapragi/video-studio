@@ -1,6 +1,7 @@
 """Dudak senkronu köprüsü (Faz 5). Ses motorunun ortamında sidecar/lips_runner.py toplu iş olarak çalışır.
 
-Gerçekçi tarzda MuseTalk 1.5, anime / 3D / özel tarzda sese göre basit ağız aç-kapa.
+Gerçekçi ve 3D tarzda MuseTalk 1.5 (3D karakterlerin yüzü insan yüzü düzeninde; yüz bulunamazsa basit
+ağız aç-kapaya düşer), anime / özel tarzda sese göre basit ağız aç-kapa.
 Yalnızca bir karakterin ekranda konuştuğu sahnelere uygulanır; anlatıcı satırı dış sestir.
 """
 
@@ -18,7 +19,12 @@ def needed(scene: Scene) -> bool:
 
 
 def mode_for(wf: Workflow) -> str:
-    return "musetalk" if wf.style == "gercekci" else "mouth"
+    return "musetalk" if wf.style in ("gercekci", "3d") else "mouth"
+
+
+def fallback_for(wf: Workflow) -> str:
+    """MuseTalk yüz bulamazsa (hayvan karakter) denenecek mod; "" ise klip olduğu gibi kalır."""
+    return "mouth" if wf.style == "3d" else ""
 
 
 def ready() -> bool:
@@ -27,7 +33,7 @@ def ready() -> bool:
 
 
 def run(items: list[dict], on_result: Callable[[dict], None], should_stop: Callable[[], bool] = lambda: False) -> None:
-    """items: id, mode, video, audio, audio_start, duration, out. Sonuç: ok, skipped, note."""
+    """items: id, mode, fallback, video, audio, audio_start, duration, out. Sonuç: ok, skipped, note."""
     if not ready():
         raise voice.VoiceError("Dudak senkronu modelleri kurulu değil. Proje klasöründe scripts\\ses_kur.py çalıştırılmalı.")
     with gpu.use("lips"):

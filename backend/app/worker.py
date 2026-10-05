@@ -315,11 +315,12 @@ class Job:
 
     def lip_sync(self, session: Session, wf: Workflow, talking: list[Scene]) -> None:
         folder = self.work_dir("klipler")
-        mode = lips.mode_for(wf)
+        mode, fallback = lips.mode_for(wf), lips.fallback_for(wf)
         items = [
             {
                 "id": s.id,
                 "mode": mode,
+                "fallback": fallback,
                 "video": str(folder / f"sahne_{s.order:02d}.mp4"),
                 "audio": str(UPLOAD_DIR / s.audio_path),
                 "audio_start": media.LEAD,

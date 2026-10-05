@@ -124,6 +124,8 @@ class Scene(SQLModel, table=True):
     image_status: str = "yok"  # yok | bekliyor | uretiliyor | hazir | hata
     image_error: str = ""
     ref_character_id: Optional[int] = Field(default=None, foreign_key="character.id")
+    # Birden çok karakterli sahnede soldan sağa karakter şeritleri, JSON: [{"character_id", "prompt"}]
+    image_regions: str = ""
     image_path: Optional[str] = None
     audio_path: Optional[str] = None
     audio_duration: float = 0.0

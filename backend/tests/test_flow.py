@@ -22,6 +22,7 @@ from app.main import app
 
 init_db()
 client = TestClient(app)
+REAL_MAKE_CLIP = video_gen.make_clip  # fake_ltx her testte taklidiyle değiştirir
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
 WAV = b"RIFF" + b"0" * 32
@@ -41,8 +42,8 @@ def fake_gemini(monkeypatch):
     """Şemaya uyan sahte Gemini yanıtı; çağrıları kaydeder."""
     calls: list[dict] = []
 
-    def fake(api_key, models, system, prompt, schema, timeout=180):
-        calls.append({"system": system, "prompt": prompt, "schema": schema})
+    def fake(api_key, models, system, prompt, schema, timeout=180, images=None):
+        calls.append({"system": system, "prompt": prompt, "schema": schema, "images": images or []})
         if "tag" in schema["properties"]:
             return {"tag": "small girl, short hair"}, "fake-model"
         if "mood" in schema["properties"]:
@@ -415,9 +416,9 @@ def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_med
     ltx_call = next(c for c in fake_gemini if "LTX-Video" in c["system"])
     assert [s["speaking_character"] for s in json.loads(ltx_call["prompt"])["scenes"]] == ["Ada", ""]
     assert [s["video_prompt"] for s in v["scenes"]] == ["motion 0", "motion 1"]
-    # Ağız yalnızca ekranda konuşan karakterde oynar; 3D stilde sese göre ağız hareketi.
+    # Ağız yalnızca ekranda konuşan karakterde oynar; 3D stilde MuseTalk, yüz bulunamazsa basit ağız hareketi.
     (lip_items,) = fake_lips["batches"]
-    assert [(i["id"], i["mode"]) for i in lip_items] == [(v["scenes"][0]["id"], "mouth")]
+    assert [(i["id"], i["mode"], i["fallback"]) for i in lip_items] == [(v["scenes"][0]["id"], "musetalk", "mouth")]
     assert lip_items[0]["audio_start"] == media.LEAD and lip_items[0]["video"].endswith("sahne_01.mp4")
     assert [s["lip_status"] for s in v["scenes"]] == ["tamam", ""]
     assert final.clips[0].name == "sahne_01_dudak.mp4" and final.clips[1].name == "sahne_02.mp4"
@@ -626,6 +627,57 @@ def test_video_scenes_lip_sync_and_missing_ltx(tmp_path: Path, fake_gemini, fake
     assert publish.count(worker.AI_NOTICE["en"]) == 1
 
 
+def test_multi_character_scene_uses_regions(monkeypatch, tmp_path: Path):
+    # Tek karakterde etiket istemde kalır; iki karakterde her etiket kendi şeridine gider.
+    prompt, regions = imaging.scene_prompt("3d", "wide shot, two kids", "room", [(1, "red boy")])
+    assert prompt == "3d, room, red boy, wide shot, two kids, highly detailed" and regions == ""
+    prompt, regions = imaging.scene_prompt("3d", "the boy and the girl", "room", [(1, "red boy"), (2, "purple girl")])
+    assert "red boy" not in prompt and "2 characters side by side" in prompt
+    assert [r["character_id"] for r in json.loads(regions)] == [1, 2] and "purple girl" in json.loads(regions)[1]["prompt"]
+
+    job = comfy.ImageJob("p", "n", 1216, 832, 1, regions=[comfy.Region("boy", Path("a.png")), comfy.Region("girl")])
+    flow = comfy.build_workflow(job, "ignored.png", ["a.png", None])
+    assert comfy.strips(1216, 2) == [(0, 608), (608, 608)]
+    assert flow["mask1"]["inputs"]["x"] == 608 and flow["mask1_s"]["inputs"]["width"] == 608
+    assert flow["ipa0"]["inputs"]["attn_mask"] == ["mask0", 0] and "ipa1" not in flow and "ipa" not in flow
+    assert flow["sample"]["inputs"]["model"] == ["ipa0", 0] and flow["sample"]["inputs"]["positive"] == ["pos1_c", 0]
+    for node in flow.values():
+        for value in node["inputs"].values():
+            if isinstance(value, list):
+                assert value[0] in flow
+
+    # LTX istemi yazılırken sahne görselleri Gemini'ye eklenir; görseli olmayan sahne atlanır.
+    from app.models import Scene
+
+    image = UPLOAD_DIR / "videos" / "test_regions" / "a.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(PNG)
+    monkeypatch.setattr(media, "shrink_image", lambda src, dst, side: dst.write_bytes(b"jpg:" + src.name.encode()))
+    scenes = [Scene(id=1, video_id=1, image_path="videos/test_regions/a.png"), Scene(id=2, video_id=1, image_path=None)]
+    assert video_gen.scene_images(scenes) == {1: b"jpg:a.png"}
+
+
+def test_ltx_segment_with_fake_text_is_rerendered(monkeypatch, tmp_path: Path):
+    seeds: list[int] = []
+
+    def render(image, prompt, w, h, frames, seed, should_stop):
+        seeds.append(seed)
+        return b"seed %d" % seed
+
+    monkeypatch.setattr(video_gen, "render_segment", render)
+    monkeypatch.setattr(video_gen, "has_fake_text", lambda path: path.read_bytes() != b"seed 1007")
+    monkeypatch.setattr(media, "fit_clip", lambda segments, out, *a: out.write_bytes(segments[0].read_bytes()))
+    out = tmp_path / "sahne_01.mp4"
+    REAL_MAKE_CLIP(tmp_path / "img.png", "p", 7, 3.0, "16:9", out, (1920, 1080), tmp_path)
+    assert seeds == [7, 1007] and out.read_bytes() == b"seed 1007"
+
+    # Her denemede yazı çıkarsa son deneme kullanılır; iş durmaz.
+    seeds.clear()
+    monkeypatch.setattr(video_gen, "has_fake_text", lambda path: True)
+    REAL_MAKE_CLIP(tmp_path / "img.png", "p", 8, 3.0, "16:9", tmp_path / "sahne_02.mp4", (1920, 1080), tmp_path)
+    assert seeds == [8, 1008, 2008] and not list(tmp_path.glob("*.tmp.mp4"))
+
+
 def test_ltx_plan_and_workflow():
     assert video_gen.frames_for(7.75) == [193]
     assert video_gen.frames_for(3.0) == [73]
@@ -730,10 +782,10 @@ def test_timeline_and_camera_motion():
 def test_music_suggestion_when_gemini_fails_and_track_delete(tmp_path: Path, monkeypatch, fake_gemini):
     working = gemini.generate_json
 
-    def no_music(api_key, models, system, prompt, schema, timeout=180):
+    def no_music(api_key, models, system, prompt, schema, timeout=180, images=None):
         if "mood" in schema["properties"]:
             raise gemini.GeminiError("429 kota")
-        return working(api_key, models, system, prompt, schema, timeout)
+        return working(api_key, models, system, prompt, schema, timeout, images)
 
     monkeypatch.setattr(gemini, "generate_json", no_music)
     character = make_character("Lale")
@@ -1468,3 +1520,4 @@ def test_stop_at_time_finishes_step_then_shuts_down(
 def test_power_status_has_battery_fields():
     data = client.get("/api/power").json()
     assert {"on_battery", "percent", "hold", "shutdown_pending", "sleep_blocked", "laptop_active"} <= set(data)
+    

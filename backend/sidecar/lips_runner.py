@@ -4,8 +4,9 @@ Komut:
   lipsync <job.json>  her klipte konuşan karakterin ağzını repliğe göre oynatır; her klip bitince sonucu yazar
 
 Modlar:
-  musetalk  gerçekçi tarz: MuseTalk 1.5 yüzün alt yarısını sesten yeniden çizer
-  mouth     anime ve 3D: sesin şiddetine göre basit ağız aç-kapa (kendi kodumuz)
+  musetalk  gerçekçi ve 3D tarz: MuseTalk 1.5 yüzün alt yarısını sesten yeniden çizer
+  mouth     anime ve özel tarz: sesin şiddetine göre basit ağız aç-kapa (kendi kodumuz)
+Öğede "fallback" varsa ve ilk mod yüzü bulamayıp klibi atlarsa o mod denenir.
 
 Yüz YuNet ile kare kare bulunur. MuseTalk'un kendi hazırlığındaki DWPose, S3FD ve yüz ayrıştırıcı
 kullanılmaz; kırpma YuNet noktalarından, karıştırma maskesi yüz geometrisinden çıkarılır.
@@ -361,15 +362,30 @@ def musetalk_box(face: np.ndarray, width: int, height: int) -> tuple[int, int, i
     return x1, y1, x2, y2, half - y1
 
 
+def match_color(face: np.ndarray, region: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """MuseTalk'un VAE'si tenin tonunu ve yanak allığını biraz soldurur; maske içindeki renk farkının
+    ortancası Lab uzayında geri eklenir. Ortanca, açılan ağzın koyu içinden etkilenmez."""
+    import cv2
+
+    inside = mask > 0.5
+    if inside.sum() < 16:
+        return face
+    lab_face = cv2.cvtColor(face, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lab_region = cv2.cvtColor(region, cv2.COLOR_BGR2LAB).astype(np.float32)
+    shift = np.median(lab_region[inside] - lab_face[inside], axis=0)
+    return cv2.cvtColor(np.clip(lab_face + shift, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+
 def paste(frame: np.ndarray, face: np.ndarray, box: tuple, alpha: float) -> None:
     import cv2
 
     x1, y1, x2, y2, half = box
     w, h = x2 - x1, y2 - y1
-    face = cv2.resize(face, (w, h), interpolation=cv2.INTER_LANCZOS4).astype(np.float32)
-    mask = lower_face_mask(w, h, half)[..., None] * alpha
-    region = frame[y1:y2, x1:x2].astype(np.float32)
-    frame[y1:y2, x1:x2] = np.clip(region * (1 - mask) + face * mask, 0, 255).astype(np.uint8)
+    region = frame[y1:y2, x1:x2]
+    shape = lower_face_mask(w, h, half)
+    face = match_color(cv2.resize(face, (w, h), interpolation=cv2.INTER_LANCZOS4), region, shape).astype(np.float32)
+    mask = shape[..., None] * alpha
+    frame[y1:y2, x1:x2] = np.clip(region.astype(np.float32) * (1 - mask) + face * mask, 0, 255).astype(np.uint8)
 
 
 def landmark_mouth(face: np.ndarray) -> tuple[float, float, float] | None:
@@ -416,6 +432,16 @@ def dark_line_mouth(frame: np.ndarray, face: np.ndarray) -> tuple[float, float, 
     return best[1:] if best else None
 
 
+def below_eyes(face: np.ndarray, mouth_y: float) -> bool:
+    """Yüzün yarısı kadrajdan çıkınca kutu alına kayıyor ve kaş, saç çizgisi ağız sanılıyordu.
+    YuNet'in göz noktaları çizgi ve 3D yüzde de çoğunlukla doğru; ağız gözlerin belirgin altında olmalı."""
+    x, y, w, h = face[:4]
+    eyes = [(face[4], face[5]), (face[6], face[7])]
+    if not all(x <= ex <= x + w and y <= ey <= y + h for ex, ey in eyes):
+        return True  # göz noktaları kutu dışında: güvenilmez, karar verilmez
+    return mouth_y > max(face[5], face[7]) + 0.2 * h
+
+
 def mouth_track(path: str, first: int, last: int, fps: float,
                 speaker: Speaker | None = None) -> tuple[dict[int, np.ndarray], float]:
     """Konuşma kareleri için ağız konumu. Bulunamayan kısa aralıklar komşulardan doldurulur.
@@ -440,7 +466,7 @@ def mouth_track(path: str, first: int, last: int, fps: float,
             def has_mouth(face: np.ndarray) -> bool:
                 nonlocal mouth
                 mouth = dark_line_mouth(frame, face) or landmark_mouth(face)
-                return mouth is not None
+                return mouth is not None and below_eyes(face, mouth[1])
 
             face = tracker.detect(frame, has_mouth)
             if face is not None:
@@ -465,7 +491,8 @@ def mouth_track(path: str, first: int, last: int, fps: float,
     if not keys:
         return {}, 0.0
     track: dict[int, np.ndarray] = {}
-    max_gap, hold = int(1.5 * fps), int(0.5 * fps)
+    # Baş hareket ederken eski konumu uzun tutmak ağzı saça, kaşa çiziyordu; yalnızca çok kısa kaçırmalar doldurulur.
+    max_gap, hold = int(0.5 * fps), 2
     for i in range(max(first, 0), last + 1):
         if i in clean:
             track[i] = clean[i]
@@ -628,7 +655,11 @@ def cmd_lipsync(job: dict) -> None:
         log(f"MuseTalk hazır ({device})")
     for item in job["items"]:
         try:
-            emit({"id": item["id"], "ok": True, **process(item, job["ffmpeg"], model)})
+            result = process(item, job["ffmpeg"], model)
+            if result.get("skipped") and item.get("fallback"):
+                log(f"{item['id']}: {result.get('note')}; {item['fallback']} deneniyor")
+                result = process({**item, "mode": item["fallback"]}, job["ffmpeg"], model)
+            emit({"id": item["id"], "ok": True, **result})
         except Exception as exc:  # tek klibin hatası diğerlerini durdurmasın
             log(traceback.format_exc())
             emit({"id": item["id"], "ok": False, "error": f"{type(exc).__name__}: {exc}"[:400]})

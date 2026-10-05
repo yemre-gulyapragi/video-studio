@@ -57,7 +57,7 @@ PROMPT_SYSTEM = """You write image prompts for SDXL (Stable Diffusion XL). Outpu
 - scenes[].action: 8-25 words, comma-separated: shot framing (from the camera note), what the subject does, facial expression, mood. Refer to characters only with a short noun ("the girl", "the owl"); never describe their appearance (added automatically).
 - Use the given frame. For vertical frames prefer medium or wide shots; never extreme close-ups (the model duplicates the character).
 - No art-style words (added automatically). Nothing written or printed in the image.
-- scenes[].characters: names of the characters visible in the frame, from the given list. May be empty for landscape shots."""
+- scenes[].characters: names of the characters visible in the frame, from the given list, ordered left to right as they stand in the frame; the action must describe them in the same left-to-right order. May be empty for landscape shots."""
 
 
 def new_seed() -> int:
@@ -74,6 +74,15 @@ def compose(style: str, scene_prompt: str, tags: list[str], setting: str = "") -
     # Mekân ve karakter aksiyondan önce gelir; sonda kalan kısım zayıf etkiler.
     parts = [style, setting, *tags, scene_prompt, QUALITY_SUFFIX]
     return ", ".join(p.strip().rstrip(",") for p in parts if p and p.strip())
+
+
+def scene_prompt(style: str, action: str, setting: str, tags: list[tuple[int, str]]) -> tuple[str, str]:
+    """(image_prompt, image_regions). Tek karakterde etiket istemde; birden çok karakterde her etiket
+    kendi şeridine gider, ortak istem yalnızca sayıyı ve aksiyonu söyler."""
+    if len(tags) < 2:
+        return compose(style, action, [t for _, t in tags], setting), ""
+    regions = [{"character_id": cid, "prompt": compose(style, "full body", [tag])} for cid, tag in tags]
+    return compose(style, f"{len(tags)} characters side by side, {action}", [], setting), json.dumps(regions, ensure_ascii=False)
 
 
 def _gemini(session: Session) -> tuple[str, list[str]]:
@@ -165,13 +174,13 @@ def build_scene_prompts(video_id: int) -> None:
         scenes = session.exec(select(Scene).where(Scene.video_id == video.id).order_by(Scene.order)).all()
         for scene, item in zip(scenes, data.get("scenes", [])):
             present = [by_name[n] for n in dict.fromkeys(item.get("characters", [])) if n in by_name]
-            scene.image_prompt = compose(
-                style, item.get("action", ""), [tags[c.id] for c in present if c.id in tags], item.get("setting", "")
+            scene.image_prompt, scene.image_regions = scene_prompt(
+                style, item.get("action", ""), item.get("setting", ""), [(c.id, tags[c.id]) for c in present if c.id in tags]
             )
             scene.ref_character_id = next((c.id for c in present if c.id in has_ref), None)
             session.add(scene)
         for scene in scenes[len(data.get("scenes", [])) :]:
-            scene.image_prompt = compose(style, scene.description, [])
+            scene.image_prompt, scene.image_regions = compose(style, scene.description, []), ""
             session.add(scene)
         session.commit()
 
@@ -325,8 +334,13 @@ def generate_scene(scene_id: int) -> None:
         session.commit()
         _, fast, weight = _settings()
         prompt = scene.image_prompt or compose(style_text(wf.style, wf.custom_style), scene.description, [])
-        # LoRA'lı karakterde benzerliği LoRA taşır; IP-Adapter kullanılmaz.
-        lora = character_lora(session, scene.ref_character_id)
+        regions = [
+            comfy.Region(r["prompt"], _reference(session, r.get("character_id")))
+            for r in (json.loads(scene.image_regions) if scene.image_regions else [])
+        ]
+        # LoRA'lı karakterde benzerliği LoRA taşır; IP-Adapter kullanılmaz. LoRA bütün kareyi etkilediği için
+        # çok karakterli sahnede kullanılmaz.
+        lora = None if regions else character_lora(session, scene.ref_character_id)
         job = comfy.ImageJob(
             with_trigger(prompt, lora[1]) if lora else prompt,
             SCENE_NEGATIVE,
@@ -339,6 +353,7 @@ def generate_scene(scene_id: int) -> None:
             out_width,
             out_height,
             lora=lora[0] if lora else None,
+            regions=regions,
         )
         video_id = video.id
     try:

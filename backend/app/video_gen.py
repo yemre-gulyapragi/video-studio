@@ -15,8 +15,8 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import comfy, comfy_process, gemini, gpu, imaging, media
-from app.db import engine
+from app import comfy, comfy_process, gemini, gpu, imaging, media, voice
+from app.db import DATA_DIR, UPLOAD_DIR, engine
 from app.models import Scene, Video, Workflow
 from app.routers.settings import read_all
 from app.validation import workflow_characters
@@ -34,13 +34,18 @@ NEGATIVE = "worst quality, inconsistent motion, blurry, jittery, distorted, defo
 TIMEOUT = 3600
 
 PROMPT_SYSTEM = """You write prompts for LTX-Video, a small image-to-video model. The first frame is the given still image; the prompt describes what happens next. Output English only.
+- Each scene's first frame is attached as an image (scenes[].image is its position among the attached images). Describe only what is visible in that image: only the characters you can actually see, with the clothes and colors they have in the image. Never mention a listed character who is not visible in the image, not even as someone looked at or talked to; the model would cut to a new shot to show them. image_prompt is only what was requested for the image: where it disagrees with the image, follow the image.
 - scenes[].prompt: one paragraph, 40-90 words, chronological, present tense. Start with the main action in one sentence, then specific movements and gestures, then character and background details as they appear in the image, then the camera, then lighting and mood.
-- Keep motion small and slow. Characters stay where they are in the image: no jumping, running, walking toward or away from the camera, turning around, spinning or leaving the frame. Good motion: talking, nodding, blinking, a head tilt, ears, hair, clothes and tails moving, a small hand or paw gesture, background elements like rain, leaves or water moving. Large motion makes this model deform the characters.
+- Keep motion small and slow. Characters stay where they are in the image: no jumping, running, bending down, crouching, walking toward or away from the camera, turning around, spinning or leaving the frame. Good motion: nodding, blinking, a head tilt, ears, hair, clothes and tails moving, a small hand or paw gesture, background elements like rain, leaves or water moving. Large motion makes this model deform the characters.
 - Camera: "The camera is static" or "a very slow, subtle push-in"; a slow pan only if the camera note asks for it. Never pull back, zoom out, orbit or cut.
-- Keep the same characters, place and framing. No new characters, no text on screen.
-- If the scene has a speaking character, they look at the camera and talk, their mouth opening and closing as they speak, with small natural head movements.
+- Keep the same characters, place and framing. No new characters.
+- If the scene has a speaking character, the camera is static and that character stays in place facing the camera, the whole face visible the entire time, with small natural head movements and a relaxed, gently closed mouth (lip sync is added afterwards). Never describe talking, speech, words, voices or sound: the model then draws fake subtitles.
+- Never mention text, letters, signs, captions or subtitles.
 - Refer to characters with short nouns ("the girl", "the owl"); use the given appearance tags for their looks.
 - No art-style words; the style is given and must be kept as is."""
+IMAGE_SIDE = 768  # Gemini'ye giden sahne görselinin uzun kenarı
+TEXT_RUNNER = voice.RUNNER.parent / "text_runner.py"
+TEXT_RETRIES = 2  # kareye uydurma altyazı çizilen parça en çok bu kadar kez başka tohumla yeniden üretilir
 
 
 def frames_for(seconds: float) -> list[int]:
@@ -127,6 +132,20 @@ def render_segment(image: Path, prompt: str, width: int, height: int, frames: in
     return data
 
 
+def has_fake_text(video: Path) -> bool:
+    """Modelin uydurduğu altyazı var mı (işlemcide, ses motorunun ortamında). Denetim yapılamazsa False."""
+    if not (voice.installed() and TEXT_RUNNER.exists() and voice.model_status().get("text")):
+        return False
+    found: dict = {}
+    try:
+        voice.run_batch("textcheck", {"items": [{"id": 1, "video": str(video)}]}, found.update,
+                        runner=TEXT_RUNNER, label="Yazı denetimi")
+    except voice.VoiceError as exc:
+        log.warning("Klipte yazı denetimi yapılamadı: %s", exc)
+        return False
+    return bool(found.get("text"))
+
+
 def make_clip(image: Path, prompt: str, seed: int, seconds: float, aspect: str, out: Path,
               out_size: tuple[int, int], work: Path, should_stop: Callable[[], bool] = lambda: False) -> None:
     """Sahne klibini üretir. Biten parçalar diskte kalır; iş kesilirse kalan parçadan devam edilir."""
@@ -137,9 +156,12 @@ def make_clip(image: Path, prompt: str, seed: int, seconds: float, aspect: str, 
     for i, frames in enumerate(plan):
         seg = work / f"{out.stem}_ltx{i}_{seed}_{frames}f_{width}x{height}.mp4"
         if not seg.is_file():
-            data = render_segment(start, prompt, width, height, frames, seed + i, should_stop)
-            tmp = seg.with_suffix(".tmp")
-            tmp.write_bytes(data)
+            tmp = seg.with_suffix(".tmp.mp4")
+            for attempt in range(TEXT_RETRIES + 1):
+                tmp.write_bytes(render_segment(start, prompt, width, height, frames, seed + i + 1000 * attempt, should_stop))
+                if attempt == TEXT_RETRIES or not has_fake_text(tmp):
+                    break
+                log.info("%s parça %d: video modeli kareye yazı çizdi, başka tohumla yeniden üretiliyor", out.stem, i)
             tmp.replace(seg)
         segments.append(seg)
         if i < len(plan) - 1:
@@ -150,13 +172,32 @@ def make_clip(image: Path, prompt: str, seed: int, seconds: float, aspect: str, 
 
 def fallback_prompt(scene: Scene, speaking: bool) -> str:
     action = (
-        "The character stays in place, looks at the camera and talks, the mouth opening and closing, "
-        "with small natural head movements. " if speaking else ""
+        "The character stays in place facing the camera, the whole face visible, "
+        "with small natural head movements and a relaxed mouth. " if speaking else ""
     )
     return (
         f"{action}Gentle, slow motion in the scene, subtle movement of hair, clothes and background elements. "
         f"{scene.image_prompt}. The camera is static. Consistent lighting, high quality."
     )
+
+
+def scene_images(scenes: list[Scene]) -> dict[int, bytes]:
+    """Sahne id -> küçültülmüş JPEG (sahne sırasıyla). Görseli okunamayan sahne atlanır."""
+    out: dict[int, bytes] = {}
+    for s in scenes:
+        src = UPLOAD_DIR / s.image_path if s.image_path else None
+        if not src or not src.is_file():
+            continue
+        tmp = DATA_DIR / "tmp" / f"gemini_{s.id}.jpg"
+        tmp.parent.mkdir(exist_ok=True)
+        try:
+            media.shrink_image(src, tmp, IMAGE_SIDE)
+            out[s.id] = tmp.read_bytes()
+        except (media.MediaError, OSError) as exc:
+            log.warning("Sahne %s görseli Gemini'ye eklenemedi: %s", s.order, exc)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return out
 
 
 def write_prompts(video_id: int) -> None:
@@ -171,12 +212,14 @@ def write_prompts(video_id: int) -> None:
         settings = read_all(session)
         chars = workflow_characters(session, wf.id)
         names = {c.id: c.name for c in chars}
+        images = scene_images(scenes)
         payload = {
             "style": imaging.style_text(wf.style, wf.custom_style),
             "characters": [{"name": c.name, "tag": c.prompt_en} for c in chars if c.prompt_en],
             "scenes": [
                 {
                     "n": s.order,
+                    "image": list(images).index(s.id) + 1 if s.id in images else None,
                     "image_prompt": s.image_prompt,
                     "setting_tr": s.setting,
                     "description_tr": s.description,
@@ -202,7 +245,8 @@ def write_prompts(video_id: int) -> None:
         "required": ["scenes"],
     }
     try:
-        data, _ = gemini.generate_json(key, models, PROMPT_SYSTEM, json.dumps(payload, ensure_ascii=False), schema)
+        data, _ = gemini.generate_json(key, models, PROMPT_SYSTEM, json.dumps(payload, ensure_ascii=False), schema,
+                                       images=list(images.values()))
         prompts = [str(item.get("prompt", "")).strip() for item in data.get("scenes", [])]
     except gemini.GeminiError as exc:
         log.warning("Video istemleri Gemini ile yazılamadı, yerel istem kullanılacak: %s", exc)

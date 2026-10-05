@@ -74,5 +74,14 @@
     "files": {
       "face_recognition_sface_2021dec.onnx": 38696353
     }
+  },
+  "text": {
+    "dir": "ppocr",
+    "repo": "opencv/text_detection_ppocr",
+    "revision": "c299e81aedeaf5d4f741fccccea491fb32db005f",
+    "license": "Apache-2.0",
+    "files": {
+      "text_detection_en_ppocrv3_2023may.onnx": 2423490
+    }
   }
 }

@@ -4,6 +4,7 @@
 beklemelerle tekrar dener, olmazsa yedek modele geçer.
 """
 
+import base64
 import json
 import logging
 import time
@@ -54,13 +55,17 @@ def generate_json(
     prompt: str,
     schema: dict,
     timeout: float = 180,
+    images: list[bytes] | None = None,
 ) -> tuple[dict, str]:
-    """(veri, kullanılan model) döndürür."""
+    """(veri, kullanılan model) döndürür. images: istemden sonra sırayla eklenen JPEG görseller."""
     if not api_key:
         raise GeminiError("Gemini API anahtarı yok. API / Motor Ayarları'ndan ekle.")
+    parts = [{"text": prompt}] + [
+        {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img).decode()}} for img in images or []
+    ]
     payload = {
         "systemInstruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseMimeType": "application/json",
             "responseJsonSchema": schema,

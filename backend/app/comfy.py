@@ -3,7 +3,7 @@
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +31,14 @@ class ComfyStopped(ComfyError):
 
 
 @dataclass
+class Region:
+    """Çok karakterli sahnede bir karakterin dikey şeridi: tarifi ve referansı yalnızca orada etkili olur."""
+
+    prompt: str
+    reference: Optional[Path] = None
+
+
+@dataclass
 class ImageJob:
     prompt: str
     negative: str
@@ -44,6 +52,8 @@ class ImageJob:
     out_height: Optional[int] = None
     lora: Optional[str] = None  # karakter LoRA'sı (ComfyUI loras klasöründeki ad)
     lora_strength: float = 0.8
+    # Soldan sağa karakter şeritleri. Doluysa reference kullanılmaz; her şeridin kendi referansı olur.
+    regions: list[Region] = field(default_factory=list)
 
 
 def _request(method: str, url: str, **kwargs) -> httpx.Response:
@@ -78,7 +88,38 @@ def upload_image(base: str, path: Path) -> str:
     return r.json()["name"]
 
 
-def build_workflow(job: ImageJob, reference_name: Optional[str]) -> dict:
+def _ipadapter(wf: dict, key: str, model: list, image_name: str, weight: float, mask: Optional[list] = None) -> list:
+    if "ipa_model" not in wf:
+        wf["ipa_model"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": IPADAPTER_MODEL}}
+        wf["clip_vision"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": CLIP_VISION}}
+    wf[f"{key}_img"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
+    wf[key] = {
+        "class_type": "IPAdapterAdvanced",
+        "inputs": {
+            "model": model,
+            "ipadapter": ["ipa_model", 0],
+            "image": [f"{key}_img", 0],
+            "clip_vision": ["clip_vision", 0],
+            "weight": weight,
+            # "linear" referansın gri fonunu ve pozunu da kopyalıyor; "weak input" yalnızca karakteri taşıyor.
+            "weight_type": "weak input",
+            "combine_embeds": "concat",
+            "start_at": 0.0,
+            "end_at": 1.0,
+            "embeds_scaling": "V only",
+            **({"attn_mask": mask} if mask else {}),
+        },
+    }
+    return [key, 0]
+
+
+def strips(width: int, count: int) -> list[tuple[int, int]]:
+    """Kareyi soldan sağa eşit şeritlere böler: (x, genişlik)."""
+    edges = [round(width * i / count) for i in range(count + 1)]
+    return [(edges[i], edges[i + 1] - edges[i]) for i in range(count)]
+
+
+def build_workflow(job: ImageJob, reference_name: Optional[str], region_refs: Optional[list[Optional[str]]] = None) -> dict:
     wf: dict = {
         "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": CHECKPOINT}},
     }
@@ -98,27 +139,32 @@ def build_workflow(job: ImageJob, reference_name: Optional[str]) -> dict:
             },
         }
         model, clip = ["char_lora", 0], ["char_lora", 1]
-    if reference_name:
-        wf["ipa_model"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": IPADAPTER_MODEL}}
-        wf["clip_vision"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": CLIP_VISION}}
-        wf["ref"] = {"class_type": "LoadImage", "inputs": {"image": reference_name}}
-        wf["ipa"] = {
-            "class_type": "IPAdapterAdvanced",
-            "inputs": {
-                "model": model,
-                "ipadapter": ["ipa_model", 0],
-                "image": ["ref", 0],
-                "clip_vision": ["clip_vision", 0],
-                "weight": job.reference_weight,
-                # "linear" referansın gri fonunu ve pozunu da kopyalıyor; "weak input" yalnızca karakteri taşıyor.
-                "weight_type": "weak input",
-                "combine_embeds": "concat",
-                "start_at": 0.0,
-                "end_at": 1.0,
-                "embeds_scaling": "V only",
-            },
-        }
-        model = ["ipa", 0]
+    positive = ["pos", 0]
+    if job.regions:
+        # Tek referans ve tüm tarifler bütün kareye verilince karakterler birbirinin kıyafetini ve rengini
+        # alıyor; her karakterin tarifi ve referansı yalnızca kendi şeridine uygulanır.
+        refs = region_refs or [None] * len(job.regions)
+        wf["mask_bg"] = {"class_type": "SolidMask", "inputs": {"value": 0.0, "width": job.width, "height": job.height}}
+        for i, ((x, w), region) in enumerate(zip(strips(job.width, len(job.regions)), job.regions)):
+            wf[f"mask{i}_s"] = {"class_type": "SolidMask", "inputs": {"value": 1.0, "width": w, "height": job.height}}
+            wf[f"mask{i}"] = {
+                "class_type": "MaskComposite",
+                "inputs": {"destination": ["mask_bg", 0], "source": [f"mask{i}_s", 0], "x": x, "y": 0, "operation": "add"},
+            }
+            wf[f"pos{i}"] = {"class_type": "CLIPTextEncode", "inputs": {"text": region.prompt, "clip": clip}}
+            wf[f"pos{i}_m"] = {
+                "class_type": "ConditioningSetMask",
+                "inputs": {"conditioning": [f"pos{i}", 0], "mask": [f"mask{i}", 0], "strength": 1.0, "set_cond_area": "default"},
+            }
+            wf[f"pos{i}_c"] = {
+                "class_type": "ConditioningCombine",
+                "inputs": {"conditioning_1": positive, "conditioning_2": [f"pos{i}_m", 0]},
+            }
+            positive = [f"pos{i}_c", 0]
+            if refs[i]:
+                model = _ipadapter(wf, f"ipa{i}", model, refs[i], job.reference_weight, [f"mask{i}", 0])
+    elif reference_name:
+        model = _ipadapter(wf, "ipa", model, reference_name, job.reference_weight)
     sampler = (
         {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "sgm_uniform"}
         if job.fast
@@ -136,7 +182,7 @@ def build_workflow(job: ImageJob, reference_name: Optional[str]) -> dict:
                 "class_type": "KSampler",
                 "inputs": {
                     "model": model,
-                    "positive": ["pos", 0],
+                    "positive": positive,
                     "negative": ["neg", 0],
                     "latent_image": ["latent", 0],
                     "seed": job.seed,
@@ -168,8 +214,9 @@ def _execution_error(entry: dict) -> str:
 
 def generate(base: str, job: ImageJob, use_ipadapter: bool, timeout: float = 600) -> bytes:
     """Görseli üretir ve PNG baytlarını döndürür."""
-    reference_name = upload_image(base, job.reference) if (job.reference and use_ipadapter) else None
-    return run(base, build_workflow(job, reference_name), "sdxl", timeout)[0]
+    reference_name = upload_image(base, job.reference) if (job.reference and use_ipadapter and not job.regions) else None
+    region_refs = [upload_image(base, r.reference) if (r.reference and use_ipadapter) else None for r in job.regions]
+    return run(base, build_workflow(job, reference_name, region_refs), "sdxl", timeout)[0]
 
 
 _family: str | None = None

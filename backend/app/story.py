@@ -42,7 +42,7 @@ Kurallar:
 - summary: hikayenin 1-2 cümlelik özeti. Video dili ne olursa olsun özet her zaman Türkçe yazılır.
 - line: o sahnede söylenen tek replik ya da anlatım, yalnızca {lang} dilinde. {seconds} saniyeyi dolduracak uzunlukta: {min_words}-{words} kelime (daha kısası videoyu seçilen süreden kısa bırakır). Konuşma yoksa speaker "{no_speaker}" ve line boş olur.
 - speaker: yalnızca verilen listeden biri.
-- description: kameranın gördüğü tek, somut an; Türkçe. Karakterleri yalnızca adıyla an; saç, kıyafet, renk gibi görünüş ayrıntılarını yazma (sabit tarifleri görsele ayrıca eklenir). Ne yaptıklarını, nerede durduklarını ve yüz ifadelerini yaz.
+- description: kameranın gördüğü tek, somut an; Türkçe. Karakterleri yalnızca adıyla an; saç, kıyafet, renk gibi görünüş ayrıntılarını yazma (sabit tarifleri görsele ayrıca eklenir). Ne yaptıklarını, nerede durduklarını ve yüz ifadelerini yaz. Bir sahnede en fazla iki karakter görünsün; görsel modeli üç ve daha fazla karakteri birbirine karıştırıyor.
 - setting: ortamın kısa tarifi, Türkçe (ör. "orman açıklığı, gün batımı"). Aynı yerde geçen sahnelerde aynı ifadeyi aynen tekrar et; görsel tutarlılık buna bağlı.
 - emotion: sahnenin baskın duygusu, Türkçe, bir iki kelime.
 - camera: kısa çekim tarifi, Türkçe (ör. "yakın plan", "geniş plan, yavaş yaklaşma", "sola pan").
