@@ -168,7 +168,7 @@ def fake_ltx(monkeypatch):
         state["clips"].append((prompt, seed, seconds, aspect, out.name, out_size))
 
     monkeypatch.setattr(video_gen, "make_clip", make_clip)
-    monkeypatch.setattr(comfy_process, "model_status", lambda: {**real_status(), "ltxv": not state["missing"]})
+    monkeypatch.setattr(comfy_process, "model_status", lambda: {**real_status(), "ltxv": not state["missing"], "wan": not state["missing"]})
     return state
 
 
@@ -413,7 +413,7 @@ def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_med
     assert fake_media["clips"] == []
     assert [c[0] for c in fake_ltx["clips"]] == ["motion 0", "motion 1"]
     assert fake_ltx["clips"][0][2:] == (7.5 + media.XFADE, "9:16", "sahne_01.mp4", (1080, 1920))
-    ltx_call = next(c for c in fake_gemini if "LTX-Video" in c["system"])
+    ltx_call = next(c for c in fake_gemini if "image-to-video model" in c["system"])
     assert [s["speaking_character"] for s in json.loads(ltx_call["prompt"])["scenes"]] == ["Ada", ""]
     assert [s["video_prompt"] for s in v["scenes"]] == ["motion 0", "motion 1"]
     # Ağız yalnızca ekranda konuşan karakterde oynar; 3D stilde MuseTalk, yüz bulunamazsa basit ağız hareketi.
@@ -597,7 +597,7 @@ def test_video_scenes_lip_sync_and_missing_ltx(tmp_path: Path, fake_gemini, fake
     fake_ltx["missing"] = True
     client.post(f"/api/videos/{vid}/start")
     v = produce(vid)
-    assert v["status"] == "hata" and "LTX-Video" in v["error"]
+    assert v["status"] == "hata" and "kurulu değil" in v["error"]
     fake_ltx["missing"] = False
 
     # Dudak motoru bir sahnede hata verir: iş durur, klipler yeniden üretilmez.
@@ -660,7 +660,7 @@ def test_multi_character_scene_uses_regions(monkeypatch, tmp_path: Path):
 def test_ltx_segment_with_fake_text_is_rerendered(monkeypatch, tmp_path: Path):
     seeds: list[int] = []
 
-    def render(image, prompt, w, h, frames, seed, should_stop):
+    def render(image, prompt, w, h, frames, seed, should_stop, model="ltx"):
         seeds.append(seed)
         return b"seed %d" % seed
 
@@ -697,6 +697,16 @@ def test_ltx_plan_and_workflow():
             if isinstance(value, list):
                 assert value[0] in flow
 
+    # Wan 2.2: kare sayısı 4k+1, parça en çok 121 kare; LTX'in kısıtları istemde yok.
+    assert video_gen.frames_for(3.0, "wan") == [73] and video_gen.frames_for(7.75, "wan") == [97, 97]
+    assert all((f - 1) % 4 == 0 and f <= video_gen.WAN_MAX_FRAMES for f in video_gen.frames_for(31.3, "wan"))
+    assert all(v % 32 == 0 for size in video_gen.WAN_SIZES.values() for v in size)
+    wan = video_gen.build_wan_workflow("a girl waves", "img.png", 704, 1280, 121, 7)
+    assert wan["unet"]["inputs"]["unet_name"] == comfy.WAN_MODEL and wan["i2v"]["inputs"]["length"] == 121
+    assert all(v[0] in wan for n in wan.values() for v in n["inputs"].values() if isinstance(v, list))
+    assert "no jumping" in video_gen.prompt_system("ltx") and "no jumping" not in video_gen.prompt_system("wan")
+    assert "{" not in video_gen.prompt_system("wan")
+
     from app.models import Scene, Workflow
     from app.validation import estimate_minutes
 
@@ -705,6 +715,9 @@ def test_ltx_plan_and_workflow():
     assert full > mixed > 0
     still = [Scene(video_id=1, order=i, kind="kamera", line="") for i in range(4)]
     assert estimate_minutes(Workflow(duration_sec=30, scene_mode="karma"), still) < mixed
+    ltx = estimate_minutes(Workflow(duration_sec=30, scene_mode="karma", style="3d"), video_model="ltx")
+    wan = estimate_minutes(Workflow(duration_sec=30, scene_mode="karma", style="3d"), video_model="wan")
+    assert wan > 5 * ltx
 
 
 @pytest.mark.skipif(not (media.tool() and media.tool("ffprobe")), reason="FFmpeg yok")
@@ -715,7 +728,7 @@ def test_real_ffmpeg_ltx_segments_are_chained_and_fitted(tmp_path: Path, monkeyp
     media.run(["-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=1", "-frames:v", "1", str(image)])
     calls = []
 
-    def render_segment(start, prompt, width, height, frames, seed, should_stop):
+    def render_segment(start, prompt, width, height, frames, seed, should_stop, model="ltx"):
         calls.append((start.name, frames, seed))
         seg = tmp_path / f"raw{len(calls)}.mp4"
         media.run(["-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate={video_gen.GEN_FPS}",
@@ -735,7 +748,7 @@ def test_real_ffmpeg_ltx_segments_are_chained_and_fitted(tmp_path: Path, monkeyp
          "-of", "csv=p=0", str(out)],
         capture_output=True, text=True, check=True,
     ).stdout
-    assert probe.strip() == "540,960,30/1"
+    assert probe.strip() == f"540,960,{media.FPS}/1"
 
     # Biten parçalar yeniden üretilmez (iş kesilip devam ettiğinde).
     video_gen.make_clip(image, "waves", 5, 10.0, "9:16", out, (540, 960), work)
@@ -777,6 +790,8 @@ def test_timeline_and_camera_motion():
     assert media.pick_motion("Sola pan", 1) == "pan_left"
     assert media.pick_motion("uzaklaşan kamera", 1) == "zoom_out"
     assert media.pick_motion("", 1) == "zoom_in" and media.pick_motion("", 2) == "zoom_out"
+    assert media.scene_cuts(["Orman, gece", "orman, gece", "Ev", "", ""]) == [False, True, False, False, False]
+    assert media.zoom_amount(1) == media.ZOOM_RANGE[0] and media.zoom_amount(60) == media.ZOOM_RANGE[1]
 
 
 def test_music_suggestion_when_gemini_fails_and_track_delete(tmp_path: Path, monkeypatch, fake_gemini):

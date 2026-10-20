@@ -98,13 +98,25 @@ MERGE_SECONDS_PER_VIDEO_SECOND = 1.0  # altyazı yakma ve kodlama
 # MuseTalk yükleme ~30 sn ve konuşan sahne başına ~25 sn; basit ağız hareketi sahne başına ~11 sn.
 LTX_SECONDS_PER_VIDEO_SECOND = 10
 LTX_FIXED_SECONDS = 30
+# Wan 2.2 5B GGUF Q8, 1280x704, RTX 4050 6 GB ölçümü (20 Ekim): 5 sn'lik klip (121 kare, 20 adım) 20 dk 20 sn.
+WAN_SECONDS_PER_VIDEO_SECOND = 230
+WAN_FIXED_SECONDS = 120
 LIPS_SECONDS = {"musetalk": (30, 25), "mouth": (5, 11)}  # (yükleme, konuşan sahne başına)
 
 
-def estimate_minutes(wf: Workflow, scenes: list[Scene] | None = None) -> int:
-    """Laptop tahmini. Sahneler biliniyorsa video/kamera türü ve konuşan karakter sayısı onlardan alınır."""
+def estimate_minutes(wf: Workflow, scenes: list[Scene] | None = None, video_model: str | None = None) -> int:
+    """Laptop tahmini. Sahneler biliniyorsa video/kamera türü ve konuşan karakter sayısı onlardan alınır.
+    video_model verilmezse ayarlardaki video modeli kullanılır."""
     if not wf.duration_sec:
         return 0
+    if video_model is None:
+        from app.video_gen import current_model  # video_gen bu modülü içe aktarıyor
+
+        video_model = current_model()
+    if video_model == "wan":
+        fixed, per_second = WAN_FIXED_SECONDS, WAN_SECONDS_PER_VIDEO_SECOND
+    else:
+        fixed, per_second = LTX_FIXED_SECONDS, LTX_SECONDS_PER_VIDEO_SECOND
     if scenes:
         count = len(scenes)
         video = sum(s.kind == "video" for s in scenes)
@@ -117,7 +129,7 @@ def estimate_minutes(wf: Workflow, scenes: list[Scene] | None = None) -> int:
     seconds = FIXED_SECONDS + wf.duration_sec * MERGE_SECONDS_PER_VIDEO_SECOND
     seconds += count * SECONDS_PER_LINE + (count - video) * SECONDS_PER_CLIP
     if video:
-        seconds += LTX_FIXED_SECONDS + video * per_scene * LTX_SECONDS_PER_VIDEO_SECOND
+        seconds += fixed + video * per_scene * per_second
     if talking:
         load, each = LIPS_SECONDS["musetalk" if wf.style == "gercekci" else "mouth"]
         seconds += load + talking * each

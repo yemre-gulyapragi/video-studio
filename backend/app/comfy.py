@@ -15,6 +15,15 @@ IPADAPTER_MODEL = "ip-adapter-plus_sdxl_vit-h.safetensors"
 CLIP_VISION = "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
 LTX_CHECKPOINT = "ltxv-2b-0.9.8-distilled-fp8.safetensors"
 LTX_TEXT_ENCODER = "t5xxl_fp8_e4m3fn_scaled.safetensors"
+WAN_MODEL = "Wan2.2-TI2V-5B-Q8_0.gguf"
+WAN_TEXT_ENCODER = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+WAN_VAE = "wan2.2_vae.safetensors"
+# Tam dosya boyutları: yarıda kesilen indirme "kurulu" sayılmasın.
+WAN_FILES = {
+    f"diffusion_models/{WAN_MODEL}": 5400179040,
+    f"text_encoders/{WAN_TEXT_ENCODER}": 6735906897,
+    f"vae/{WAN_VAE}": 1409400960,
+}
 CLIENT_ID = f"videostudio-{uuid.uuid4().hex[:8]}"
 
 

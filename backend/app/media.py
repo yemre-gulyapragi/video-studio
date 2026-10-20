@@ -5,19 +5,21 @@ import json
 import shutil
 import subprocess
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import power
 from app.db import ROOT_DIR
 
-FPS = 30
+# Video modelleri 24 fps üretiyor; 30'a çevirmek her 4 karede bir kare tekrarlatıp hareketi takıltıyordu.
+FPS = 24
 XFADE = 0.4  # sahneler arası geçiş
 LEAD = 0.25  # sahne başında replikten önceki sessizlik
 TAIL = 0.5  # replikten sonra
 SILENT_SCENE = 3.5  # konuşmasız sahne
 MIN_SCENE = 2.5
-ZOOM = 0.12
+ZOOM_PER_SECOND = 0.02  # kamera hareketi süreye göre: kısa sahnede telaşlı, uzunda durgun olmasın
+ZOOM_RANGE = (0.06, 0.14)
 VOICE_RATE = 24000
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -108,13 +110,19 @@ def pick_motion(camera: str, order: int) -> str:
     return "zoom_in" if order % 2 else "zoom_out"
 
 
-def _motion(motion: str, frames: int) -> tuple[str, str, str]:
-    p = f"(on/{max(frames - 1, 1)})"
+def zoom_amount(seconds: float) -> float:
+    lo, hi = ZOOM_RANGE
+    return round(min(max(seconds * ZOOM_PER_SECOND, lo), hi), 4)
+
+
+def _motion(motion: str, frames: int, zoom: float) -> tuple[str, str, str]:
+    # Yumuşak başlayıp yumuşak biten ilerleme (ease-in-out); doğrusal hareket robotik görünüyordu.
+    p = f"((1-cos(PI*on/{max(frames - 1, 1)}))/2)"
     cx, cy = "(iw-iw/zoom)/2", "(ih-ih/zoom)/2"
-    full = f"{1 + ZOOM}"
+    full = f"{1 + zoom}"
     return {
-        "zoom_in": (f"1+{ZOOM}*{p}", cx, cy),
-        "zoom_out": (f"{full}-{ZOOM}*{p}", cx, cy),
+        "zoom_in": (f"1+{zoom}*{p}", cx, cy),
+        "zoom_out": (f"{full}-{zoom}*{p}", cx, cy),
         "pan_right": (full, f"(iw-iw/zoom)*{p}", cy),
         "pan_left": (full, f"(iw-iw/zoom)*(1-{p})", cy),
         "pan_down": (full, cx, f"(ih-ih/zoom)*{p}"),
@@ -125,7 +133,7 @@ def _motion(motion: str, frames: int) -> tuple[str, str, str]:
 def render_still(image: Path, out: Path, seconds: float, motion: str, width: int, height: int) -> None:
     """Görselden kamera hareketli klip. Titreme olmasın diye görsel önce iki katına büyütülür."""
     frames = max(int(round(seconds * FPS)), 2)
-    z, x, y = _motion(motion, frames)
+    z, x, y = _motion(motion, frames, zoom_amount(seconds))
     vf = (
         f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase:flags=lanczos,"
         f"crop={width * 2}:{height * 2},"
@@ -162,6 +170,12 @@ def fit_clip(segments: list[Path], out: Path, seconds: float, width: int, height
     run([*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-t", f"{seconds:.3f}", "-an",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(tmp)])
     tmp.replace(out)
+
+
+def scene_cuts(settings: list[str]) -> list[bool]:
+    """Aynı mekânda geçen ardışık sahneler arasında düz kesme; mekân değişince yumuşak geçiş."""
+    norm = [s.translate(TR_FOLD).lower().strip() for s in settings]
+    return [False] + [bool(a) and a == b for a, b in zip(norm, norm[1:])]
 
 
 def last_frame(video: Path, out: Path) -> None:
@@ -217,6 +231,8 @@ class Final:
     music_volume: float
     ass: Path | None  # gömülecek altyazı; None ise gömülmez
     out: Path
+    # cuts[i]: i. klibe düz kesmeyle geçilir (aynı mekânda çekim değişimi). Yoksa yumuşak geçiş.
+    cuts: list[bool] = field(default_factory=list)
 
 
 def compose(job: Final, work: Path) -> None:
@@ -231,7 +247,9 @@ def compose(job: Final, work: Path) -> None:
     graph = []
     prev = "[0:v]"
     for i in range(1, n):
-        graph.append(f"{prev}[{i}:v]xfade=transition=fade:duration={XFADE}:offset={job.starts[i]:.3f}[x{i}]")
+        # Kesme tek karelik geçiştir; zamanlama yumuşak geçişle aynı kalır, ses ve dudak kayması olmaz.
+        duration = 1 / FPS if i < len(job.cuts) and job.cuts[i] else XFADE
+        graph.append(f"{prev}[{i}:v]xfade=transition=fade:duration={duration:.4f}:offset={job.starts[i]:.3f}[x{i}]")
         prev = f"[x{i}]"
     subs = f"ass={job.ass.name}," if job.ass else ""
     graph.append(f"{prev}{subs}format=yuv420p[vout]")

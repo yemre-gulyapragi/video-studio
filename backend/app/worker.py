@@ -279,9 +279,11 @@ class Job:
                     store(scene_id, [])
 
     def clip(self, session: Session, wf: Workflow, scenes: list[Scene], scene: Scene) -> None:
-        if scene.kind == "video" and not comfy_process.model_status()["ltxv"]:
+        model = video_gen.current_model()
+        if scene.kind == "video" and not comfy_process.model_status()[video_gen.STATUS_KEY[model]]:
             raise media.MediaError(
-                "Video modeli (LTX-Video) kurulu değil. Proje klasöründe scripts\\comfyui_kur.py çalıştırılmalı."
+                f"Video modeli ({video_gen.MODELS[model]}) kurulu değil. Proje klasöründe scripts\\comfyui_kur.py "
+                "çalıştırılmalı ya da API / Motor Ayarları'ndan diğer video modeli seçilmeli."
             )
         if scene.kind == "video" and not scene.video_prompt:
             session.close()
@@ -401,6 +403,7 @@ class Job:
                 music_volume=_float(settings["music_volume"], 0.25),
                 ass=ass,
                 out=final,
+                cuts=media.scene_cuts([s.setting for s in scenes]),
             ),
             work,
         )

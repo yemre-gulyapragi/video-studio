@@ -34,6 +34,10 @@ def installed() -> bool:
     return PYTHON.exists() and MAIN.exists()
 
 
+def _complete(path: Path, size: int) -> bool:
+    return path.is_file() and path.stat().st_size == size
+
+
 def model_status() -> dict[str, bool]:
     return {
         "sdxl": (MODELS / "checkpoints" / comfy.CHECKPOINT).exists(),
@@ -43,6 +47,8 @@ def model_status() -> dict[str, bool]:
         and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI_IPAdapter_plus").exists(),
         "ltxv": (MODELS / "checkpoints" / comfy.LTX_CHECKPOINT).exists()
         and (MODELS / "text_encoders" / comfy.LTX_TEXT_ENCODER).exists(),
+        "wan": all(_complete(MODELS / rel, size) for rel, size in comfy.WAN_FILES.items())
+        and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI-GGUF").exists(),
     }
 
 

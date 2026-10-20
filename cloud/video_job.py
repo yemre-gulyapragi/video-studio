@@ -38,6 +38,8 @@ def load(manifest: dict) -> int:
     shutil.move(str(WORK / "paket"), UPLOAD_DIR / "paket")
     platform = manifest.get("platform") or {}
     with Session(engine) as session:
+        # Bulut imajında yalnızca LTX var (Wan eklenene kadar).
+        session.add(Setting(key="video_model", value="ltx"))
         for key in ("music_volume", "voice_exaggeration", "image_quality"):
             if manifest.get(key) is not None:
                 session.add(Setting(key=key, value=str(manifest[key])))

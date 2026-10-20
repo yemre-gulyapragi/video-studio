@@ -94,13 +94,14 @@ function EngineCard() {
             <Check ok={engine.models.lightning} label="Lightning" />
             <Check ok={engine.models.ipadapter} label="IP-Adapter" />
             <Check ok={engine.models.ltxv} label="LTX-Video" />
+            <Check ok={engine.models.wan} label="Wan 2.2" />
             <Check ok={engine.running} label={engine.running ? "çalışıyor" : "kapalı (ilk işte açılır)"} />
             {engine.running && <Check ok={engine.ipadapter_node} label="IP-Adapter düğümü" />}
           </div>
-          {(!engine.installed || !engine.models.ltxv) && (
+          {(!engine.installed || !engine.models.ltxv || !engine.models.wan) && (
             <p className="text-xs text-slate-500">
-              Kurulum: proje klasöründe <code>.venv\Scripts\python.exe scripts\comfyui_kur.py</code> (yaklaşık 22 GB indirir, kaldığı yerden
-              devam eder). LTX-Video yoksa yalnızca &quot;kamera&quot; sahneleri üretilebilir.
+              Kurulum: proje klasöründe <code>.venv\Scripts\python.exe scripts\comfyui_kur.py</code> (yaklaşık 35 GB indirir, kaldığı yerden
+              devam eder). Seçili video modeli yoksa yalnızca &quot;kamera&quot; sahneleri üretilebilir.
             </p>
           )}
         </>
@@ -177,6 +178,14 @@ export default function ApiSettingsPage() {
                     <option value="kaliteli">Kaliteli (SDXL 28 adım)</option>
                   </select>
                 </Field>
+                <Field label="Video modeli" hint="Wan 2.2: hareket çok daha iyi, sahne başına dakikalar sürer. LTX: hızlı ama kısıtlı hareket.">
+                  <select className="input" value={s.values.video_model ?? "wan"} onChange={(e) => s.set("video_model", e.target.value)}>
+                    <option value="wan">Wan 2.2 5B (kaliteli, yavaş)</option>
+                    <option value="ltx">LTX-Video 2B (hızlı)</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
                 <Field label="Karakter benzerliği gücü" hint="0.3 serbest · 0.5 dengeli · 0.8 referansa çok yakın (poz kısıtlanır).">
                   <input
                     className="input"

@@ -38,8 +38,18 @@ MODELS = [
      "models/checkpoints/ltxv-2b-0.9.8-distilled-fp8.safetensors"),
     (f"{HF}/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
      "models/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors"),
+    # Kaliteli video: Wan 2.2 TI2V 5B, Apache 2.0. 6 GB / 16 GB'a sığsın diye GGUF Q8 (kalitesi fp16'ya çok
+    # yakın); metin kodlayıcı umT5 XXL fp8 ve Wan 2.2 VAE, Apache 2.0.
+    (f"{HF}/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/57437632ddd08bdcbd1508c866aa22e126ed51d2/Wan2.2-TI2V-5B-Q8_0.gguf",
+     "models/diffusion_models/Wan2.2-TI2V-5B-Q8_0.gguf"),
+    (f"{HF}/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+     "models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"),
+    (f"{HF}/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors",
+     "models/vae/wan2.2_vae.safetensors"),
 ]
 IPADAPTER_NODE = "https://github.com/cubiq/ComfyUI_IPAdapter_plus"
+GGUF_NODE = "https://github.com/city96/ComfyUI-GGUF"
+GGUF_NODE_REVISION = "6ea2651e7df66d7585f6ffee804b20e92fb38b8a"
 
 
 def log(msg: str) -> None:
@@ -159,6 +169,15 @@ def main() -> None:
             raise SystemExit("IP-Adapter düğümü için git gerekli")
         subprocess.run(["git", "clone", "--depth", "1", IPADAPTER_NODE, str(node)], check=True)
         log("IP-Adapter düğümü kuruldu")
+    gguf = COMFY / "custom_nodes" / "ComfyUI-GGUF"
+    if not gguf.exists():
+        if not shutil.which("git"):
+            raise SystemExit("GGUF düğümü için git gerekli")
+        subprocess.run(["git", "clone", GGUF_NODE, str(gguf)], check=True)
+        subprocess.run(["git", "-C", str(gguf), "checkout", "-q", GGUF_NODE_REVISION], check=True)
+        python = COMFY.parent / "python_embeded" / "python.exe"
+        subprocess.run([str(python), "-m", "pip", "install", "-q", "--no-warn-script-location", "gguf>=0.13.0"], check=True)
+        log("GGUF düğümü kuruldu")
     log("TAMAM")
 
 
