@@ -243,6 +243,27 @@ def render_script(session: Session, video: Video) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+def limit_video_scenes(scenes: list[dict], speakers: dict[str, int | None]) -> None:
+    """Karma modda Gemini'nin seçtiği video sahnelerini en çok yarıya indirir (video sahnesi çok yavaş üretiliyor).
+
+    Önce karakterin konuştuğu sahneler video kalır (dudak senkronu orada), sonra sıradaki diğerleri;
+    fazlası kamera hareketine döner. Kullanıcının elle seçtiği türe dokunulmaz (yalnızca Gemini yolu).
+    """
+    limit = math.ceil(len(scenes) / 2)
+    chosen = [i for i, s in enumerate(scenes) if s.get("kind") == "video"]
+    if len(chosen) <= limit:
+        return
+
+    def talking(i: int) -> bool:
+        s = scenes[i]
+        return bool(speakers.get(str(s.get("speaker", ""))) and str(s.get("line", "")).strip())
+
+    keep = set(sorted(chosen, key=lambda i: (not talking(i), i))[:limit])
+    for i in chosen:
+        if i not in keep:
+            scenes[i]["kind"] = "kamera"
+
+
 def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[dict], by_name: bool) -> None:
     """Sahneleri baştan yazar. by_name: speaker alanı ad mı (Gemini) yoksa karakter id mi (arayüz)."""
     for old in session.exec(select(Scene).where(Scene.video_id == video.id)):
@@ -312,6 +333,8 @@ def write_story(video_id: int) -> None:
             video.status = "hikaye_hatasi"
             video.error = error
         else:
+            if wf.scene_mode == "karma":
+                limit_video_scenes(data["scenes"], speaker_options(session, wf))
             replace_scenes(session, video, wf, data["scenes"], by_name=True)
             video.title = str(data.get("title", "")).strip() or video.topic
             video.story_summary = str(data.get("summary", "")).strip()

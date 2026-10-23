@@ -505,6 +505,26 @@ def test_manual_story_without_key_is_split_by_sentences(tmp_path: Path):
     assert all(s["speaker_character_id"] == character["id"] for s in v["scenes"])
 
 
+def test_mixed_mode_limits_video_scenes_to_half_preferring_speakers():
+    from app.story import limit_video_scenes
+
+    speakers = {"Ada": 1, "Anlatıcı": None, "Konuşma yok": None}
+    scenes = [
+        {"kind": "video", "speaker": "Anlatıcı", "line": "Bir varmış."},
+        {"kind": "video", "speaker": "Ada", "line": "Merhaba!"},
+        {"kind": "video", "speaker": "Konuşma yok", "line": ""},
+        {"kind": "video", "speaker": "Ada", "line": "Hadi gidelim."},
+        {"kind": "video", "speaker": "Ada", "line": ""},
+    ]
+    limit_video_scenes(scenes, speakers)
+    # 5 sahnede en çok 3 video: önce Ada'nın konuştuğu iki sahne, sonra sıradaki ilk sahne.
+    assert [s["kind"] for s in scenes] == ["video", "video", "kamera", "video", "kamera"]
+
+    few = [{"kind": "video", "speaker": "Anlatıcı", "line": "x"}, {"kind": "kamera", "speaker": "Ada", "line": "y"}]
+    limit_video_scenes(few, speakers)
+    assert [s["kind"] for s in few] == ["video", "kamera"]  # yarıdan azsa dokunulmaz
+
+
 def test_full_video_mode_forces_video_scenes(tmp_path: Path, fake_gemini):
     character = make_character("Ece")
     wf = complete_workflow(character["id"], str(tmp_path), scene_mode="tam")
