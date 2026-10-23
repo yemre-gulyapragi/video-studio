@@ -24,7 +24,7 @@ WAN_FILES = {
     f"text_encoders/{WAN_TEXT_ENCODER}": 6735906897,
     f"vae/{WAN_VAE}": 1409400960,
 }
-# Sahne görseli: FLUX.1 Kontext dev (GGUF Q4_K_S) + Turbo-Alpha 8 adım. Karakteri referans görselinden korur;
+# Sahne görseli: FLUX.1 Kontext dev (GGUF Q4_K_S) + Turbo-Alpha LoRA. Karakteri referans görselinden korur;
 # birden çok karakterde her birinin görseli ayrı referans olarak verilir. Lisans ticari olmayan kullanım.
 FLUX_MODEL = "flux1-kontext-dev-Q4_K_S.gguf"
 FLUX_CLIP_L = "clip_l.safetensors"
@@ -79,8 +79,9 @@ class ImageJob:
     model: str = "sdxl"  # sdxl | flux
     # FLUX: karakter referansları (soldan sağa) ve referansın küçültüleceği boy (megapiksel; küçüğü hızlı).
     references: list[Path] = field(default_factory=list)
-    ref_megapixels: float = 0.5
-    steps: int = 8
+    # 23 Ekim ölçümü (RTX 4050, iki karakter, 1344x768): 0.5 MP + 8 adım 122 sn; 0.3 MP + 6 adım 77 sn, gözle fark yok.
+    ref_megapixels: float = 0.3
+    steps: int = 6
 
 
 def _request(method: str, url: str, **kwargs) -> httpx.Response:
@@ -258,9 +259,10 @@ def build_flux_workflow(job: ImageJob, ref_names: list[str]) -> dict:
         wf[f"ref{i}"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": cond, "latent": [f"ref{i}_lat", 0]}}
         cond = [f"ref{i}", 0]
     if len(ref_names) > 1:
-        # Her referansa ayrı konum: karakterler tek bir kolaj gibi değil, ayrı kişiler olarak okunur.
+        # "offset": referanslar yan yana bir tuvalde gibi konumlanır. "index"e göre karakterler birbirinin
+        # saçını ve tokasını daha az alıyor (aynı sahnede karşılaştırıldı).
         wf["multi"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {
-            "conditioning": cond, "reference_latents_method": "index"}}
+            "conditioning": cond, "reference_latents_method": "offset"}}
         cond = ["multi", 0]
     wf.update({
         "guidance": {"class_type": "FluxGuidance", "inputs": {"conditioning": cond, "guidance": FLUX_GUIDANCE}},

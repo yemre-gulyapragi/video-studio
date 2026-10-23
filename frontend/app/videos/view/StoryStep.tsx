@@ -7,7 +7,9 @@ import { api } from "@/lib/api";
 import type { Scene, SceneFields, Video, Workflow } from "@/lib/types";
 
 const SECONDS_PER_SCENE = 7;
+const SECONDS_PER_SHOT = 5;
 const WORDS_PER_SECOND: Record<string, number> = { en: 2.5, tr: 2 };
+const SLOW_WORDS_PER_SECOND: Record<string, number> = { A1: 1.5, A2: 1.8, B1: 2.1 };
 
 type Draft = { title: string; story_summary: string; scenes: SceneFields[] };
 type Act = (action: () => Promise<Video>) => Promise<void>;
@@ -20,12 +22,16 @@ const EMPTY_SCENE: SceneFields = {
   emotion: "",
   camera: "",
   kind: "kamera",
+  image_from: 0,
+  shot: "",
+  tag: "",
 };
 
 const toDraft = (video: Video): Draft => ({
   title: video.title,
   story_summary: video.story_summary,
   scenes: (video.scenes ?? []).map((s) => ({
+    id: s.id,
     setting: s.setting,
     description: s.description,
     speaker_character_id: s.speaker_character_id,
@@ -33,6 +39,9 @@ const toDraft = (video: Video): Draft => ({
     emotion: s.emotion,
     camera: s.camera,
     kind: s.kind,
+    image_from: s.image_from,
+    shot: s.shot,
+    tag: s.tag,
   })),
 });
 
@@ -103,7 +112,13 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
   const [note, setNote] = useState("");
 
   const fullVideo = wf?.scene_mode === "tam";
-  const maxWords = Math.round(SECONDS_PER_SCENE * (WORDS_PER_SECOND[wf?.language ?? ""] ?? 2));
+  const shotMode = wf?.scene_mode === "cekim";
+  const seconds = shotMode ? SECONDS_PER_SHOT : SECONDS_PER_SCENE;
+  const wps =
+    wf?.content_type === "ingilizce"
+      ? (SLOW_WORDS_PER_SECOND[wf.english_level] ?? 1.8)
+      : (WORDS_PER_SECOND[wf?.language ?? ""] ?? 2);
+  const maxWords = Math.round(seconds * wps);
   const characters = (wf?.character_ids ?? []).map((id, i) => ({ id, name: wf?.character_names[i] ?? "" }));
   const unassigned = wf?.narrator_mode === "ayri" ? "Anlatıcı" : "Anlatıcı yok";
   const videoCount = draft.scenes.filter((s) => s.kind === "video").length;
@@ -138,8 +153,10 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
       </div>
 
       <p className="text-xs text-slate-500">
-        {draft.scenes.length} sahne · yaklaşık {draft.scenes.length * SECONDS_PER_SCENE} sn (hedef {wf?.duration_sec ?? "?"} sn)
-        · {videoCount} video, {draft.scenes.length - videoCount} kamera hareketi
+        {draft.scenes.length} sahne · yaklaşık {draft.scenes.length * seconds} sn (hedef {wf?.duration_sec ?? "?"} sn)
+        {shotMode
+          ? ` · ${draft.scenes.filter((s) => !s.image_from).length} yeni görsel`
+          : ` · ${videoCount} video, ${draft.scenes.length - videoCount} kamera hareketi`}
         {video.story_model && ` · yazan: ${video.story_model}`}
       </p>
 
@@ -150,10 +167,13 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
             <div key={i} className="flex flex-col gap-2 rounded-md border border-slate-800 p-3">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-medium text-slate-300">Sahne {i + 1}</span>
+                {(s.tag || s.image_from > 0) && (
+                  <span className="text-sky-400">{[s.tag, s.image_from > 0 && "önceki görselden"].filter(Boolean).join(" · ")}</span>
+                )}
                 <select
                   className="input w-auto! py-1! text-xs"
                   value={s.kind}
-                  disabled={fullVideo}
+                  disabled={fullVideo || shotMode}
                   title={fullVideo ? "Tam video modunda her sahne gerçek klip" : undefined}
                   onChange={(e) => updateScene(i, { kind: e.target.value as SceneFields["kind"] })}
                 >
@@ -199,7 +219,7 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
                   />
                   {words > maxWords && (
                     <span className="text-xs text-amber-400">
-                      {words} kelime; {SECONDS_PER_SCENE} sn için en fazla {maxWords} önerilir.
+                      {words} kelime; {seconds} sn için en fazla {maxWords} önerilir.
                     </span>
                   )}
                 </div>

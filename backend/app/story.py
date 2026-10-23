@@ -49,8 +49,8 @@ LEVEL_RULES = {
 }
 # Yavaş İngilizcede saniyede söylenen kelime (seslendirme de buna göre yavaşlatılır).
 SLOW_WORDS_PER_SECOND = {"A1": 1.5, "A2": 1.8, "B1": 2.1}
-PART_SHOTS = 30  # uzun videoda Gemini'nin bir çağrıda yazdığı çekim sayısı
-SINGLE_CALL_LIMIT = 40  # bundan fazla çekim bölüm bölüm yazılır
+PART_SHOTS = 15  # uzun videoda bir çağrıda yazılan çekim; Flash-Lite 16 elemandan uzun zorunlu diziyi reddediyor (400)
+SINGLE_CALL_LIMIT = 16  # bundan fazla sahne bölüm bölüm yazılır
 TEASER_SHOTS = 3
 TEASER_TAG = "LATER IN THIS EPISODE..."
 
@@ -349,15 +349,33 @@ def image_sources(scenes: list[dict]) -> list[int]:
     return result
 
 
+def remap_image_sources(scenes: list[dict], old_order_to_id: dict[int, int]) -> list[int]:
+    """Arayüzden gelen düzenlemede görsel bağlantısı eski sıraya göredir; sahneler taşınmış ya da silinmiş
+    olabilir. Bağlantı sahne kimliğiyle yeni sıraya çevrilir; kaynak yoksa veya kendisi başka görsel
+    kullanıyorsa çekim kendi görseline döner."""
+    new_order = {raw.get("id"): i + 1 for i, raw in enumerate(scenes) if raw.get("id")}
+    result = []
+    for i, raw in enumerate(scenes):
+        src = new_order.get(old_order_to_id.get(int(raw.get("image_from") or 0)))
+        result.append(src if src and src != i + 1 else 0)
+    return [r if r and not result[r - 1] else 0 for r in result]
+
+
 def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[dict], by_name: bool) -> None:
     """Sahneleri baştan yazar. by_name: speaker alanı ad mı (Gemini) yoksa karakter id mi (arayüz)."""
+    old_order_to_id = {s.order: s.id for s in session.exec(select(Scene).where(Scene.video_id == video.id))}
     for old in session.exec(select(Scene).where(Scene.video_id == video.id)):
         delete_file(old.image_path)
         session.delete(old)
     session.flush()
     mapping = speaker_options(session, wf)
     valid_ids = {cid for cid in mapping.values() if cid}
-    image_from = image_sources(scenes) if shot_mode(wf) else [0] * len(scenes)
+    if not shot_mode(wf):
+        image_from = [0] * len(scenes)
+    elif by_name:
+        image_from = image_sources(scenes)
+    else:
+        image_from = remap_image_sources(scenes, old_order_to_id)
     for i, raw in enumerate(scenes):
         if by_name:
             speaker_id = mapping.get(str(raw.get("speaker", "")))
@@ -497,9 +515,17 @@ def add_teaser(key: str, models: list[str], scenes: list[dict]) -> list[dict]:
     except gemini.GeminiError as exc:
         log.warning("Açılış kancası seçilemedi: %s", exc)
         return scenes
-    picks = sorted({n for n in data.get("teaser", []) if isinstance(n, int) and len(scenes) // 3 < n <= len(scenes)})
-    if not picks:
+    valid = sorted({n for n in data.get("teaser", []) if isinstance(n, int) and len(scenes) // 3 < n <= len(scenes)})
+    if not valid:
         return scenes
+    # Gemini aynı çekimi tekrar verirse kanca yine 3 çekim olsun: seçilen ilk anın devamı eklenir.
+    picks = valid[:TEASER_SHOTS]
+    n = valid[0]
+    while len(picks) < TEASER_SHOTS and n < len(scenes):
+        n += 1
+        if n not in picks:
+            picks.append(n)
+    picks.sort()
     # teaser_of: kanca başa eklendikten sonra gösterilen çekimin listedeki yeri (0'dan).
     teaser = [{**scenes[n - 1], "kind": "kamera", "teaser_of": len(picks) + n - 1, "tag": TEASER_TAG} for n in picks]
     body = [dict(s) for s in scenes]

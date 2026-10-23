@@ -111,7 +111,7 @@ SHOT_SECONDS_PER_LINE = 7
 SHOT_SECONDS_PER_CLIP = 1.5
 SHOT_MERGE_SECONDS_PER_VIDEO_SECOND = 1.1
 SHOT_OWN_IMAGE_SHARE = 0.55  # çekimlerin yaklaşık yarısı önceki görseli başka kadrajla kullanır
-IMAGE_SECONDS = {"flux": 70, "sdxl": 20}  # görsel başına (laptop)
+IMAGE_SECONDS = {"flux": 80, "sdxl": 20}  # görsel başına (laptop; FLUX 23 Ekim ölçümü 77 sn)
 
 
 def image_minutes(wf: Workflow, scenes: list[Scene] | None = None, image_model: str = "sdxl") -> int:

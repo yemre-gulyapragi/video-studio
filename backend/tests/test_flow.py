@@ -1586,7 +1586,7 @@ def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
     assert v["status"] == "hikaye_onayi" and v["title"] == "Long Title"
     scenes = v["scenes"]
     assert len(scenes) == 63 and all(s["kind"] == "kamera" for s in scenes)
-    assert sum("Şimdi yazılacak" in c["prompt"] for c in fake_gemini) == 2
+    assert sum("Şimdi yazılacak" in c["prompt"] for c in fake_gemini) == 4
     assert "A2" in next(c for c in fake_gemini if "parts" in c["schema"]["properties"])["prompt"]
     # Kanca: 40-42. çekimler (başa eklenince 43-45. sıra) görsellerini kaynaktan alır.
     assert [s["tag"] for s in scenes[:3]] == ["LATER IN THIS EPISODE..."] * 3
@@ -1639,8 +1639,8 @@ def test_flux_workflow_chains_one_reference_per_character():
                          out_width=1344, out_height=756)
     flow = comfy.build_flux_workflow(job, ["a.png", "b.png"])
     assert flow["ref1"]["inputs"]["conditioning"] == ["ref0", 0]
-    assert flow["multi"]["inputs"]["reference_latents_method"] == "index"
-    assert flow["sample"]["inputs"]["steps"] == 8 and flow["fit"]["inputs"]["height"] == 756
+    assert flow["multi"]["inputs"]["reference_latents_method"] == "offset"
+    assert flow["sample"]["inputs"]["steps"] == 6 and flow["fit"]["inputs"]["height"] == 756
     for node in flow.values():
         for value in node["inputs"].values():
             if isinstance(value, list):
@@ -1664,3 +1664,53 @@ def test_box_subtitles_chunks_and_framing():
     assert media.framing_for("yakin", 0.8).base > media.framing_for("orta", 0.8).base > 1
     assert media.framing_for("genis", 0.8) == media.WIDE
     assert media.scene_cuts(["", ""], hard=True) == [False, True]
+
+
+def test_editing_shot_story_keeps_image_links_by_scene_id(tmp_path: Path, fake_gemini):
+    character = make_character("Maya")
+    wf = complete_workflow(character["id"], str(tmp_path), duration_sec=60, scene_mode="cekim")
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Okul", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    scenes = client.get(f"/api/videos/{vid}").json()["scenes"]
+    assert scenes[1]["image_from"] == 1 and scenes[1]["shot"]
+    keys = ("id", "setting", "description", "speaker_character_id", "line", "emotion", "camera", "kind",
+            "image_from", "shot", "tag")
+    draft = [{k: s[k] for k in keys} for s in scenes]
+    # İlk iki sahnenin yeri değişir, üçüncü silinir: 2. sahne hâlâ eski 1. sahnenin görselini kullanmalı.
+    edited = [draft[1], draft[0], *draft[3:]]
+    v = client.put(f"/api/videos/{vid}/story", json={"title": "T", "story_summary": "", "scenes": edited}).json()
+    new = v["scenes"]
+    assert new[0]["image_from"] == 2 and new[1]["image_from"] == 0  # eski kaynak artık 2. sırada
+    assert new[0]["shot"] == scenes[1]["shot"]
+    # Kaynağı silinen çekim kendi görseline döner.
+    without_source = [d for d in draft if d["id"] != scenes[0]["id"]]
+    v = client.put(f"/api/videos/{vid}/story", json={"title": "T", "story_summary": "", "scenes": [
+        {**d, "id": s["id"]} for d, s in zip(without_source, v["scenes"])]}).json()
+    assert all(s["image_from"] == 0 or s["image_from"] <= len(v["scenes"]) for s in v["scenes"])
+
+
+def test_gemini_skips_model_whose_daily_quota_is_gone(monkeypatch):
+    calls = []
+
+    class R:
+        def __init__(self, code, body):
+            self.status_code, self._body, self.text = code, body, ""
+
+        def json(self):
+            return self._body
+
+    def post(url, **kw):
+        calls.append(url.split("/models/")[1].split(":")[0])
+        if "flash-x" in url:
+            return R(429, {"error": {"message": "Quota exceeded, limit: 20. Please retry in 19h25m45.0s."}})
+        return R(200, {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]})
+
+    monkeypatch.setattr(gemini.httpx, "post", post)
+    monkeypatch.setattr(gemini, "sleep", lambda s: None)
+    monkeypatch.setattr(gemini, "_exhausted", {})
+    assert gemini.generate_json("k", ["flash-x", "lite"], "s", "p", {}) == ({"ok": True}, "lite")
+    assert calls == ["flash-x", "lite"]  # kota bitince aynı model yeniden denenmez
+    gemini.generate_json("k", ["flash-x", "lite"], "s", "p", {})
+    assert calls[2:] == ["lite"]  # sonraki isteklerde doğrudan yedek
+    with pytest.raises(gemini.GeminiError, match="kotası doldu"):
+        gemini.generate_json("k", ["flash-x"], "s", "p", {})

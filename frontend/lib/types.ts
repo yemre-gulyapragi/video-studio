@@ -58,6 +58,8 @@ export type Workflow = {
   character_names: string[];
   missing: Missing[];
   est_minutes: number;
+  /** Storyboard görselleri (üretimden önce). */
+  est_image_minutes: number;
   video_count: number;
 };
 
@@ -104,6 +106,8 @@ export type EngineStatus = {
 };
 
 export type SceneFields = {
+  /** Var olan sahnenin kimliği; düzenleyicide yeni eklenen sahnede yok. */
+  id?: number;
   setting: string;
   description: string;
   /** null ve replik doluysa konuşan anlatıcıdır. */
@@ -112,6 +116,10 @@ export type SceneFields = {
   emotion: string;
   camera: string;
   kind: "video" | "kamera";
+  /** Çekim çekim modu: 0 değilse bu sıradaki sahnenin görselini başka kadrajla kullanır. */
+  image_from: number;
+  shot: "" | "genis" | "orta" | "yakin";
+  tag: string;
 };
 
 export type Scene = SceneFields & {
@@ -134,10 +142,6 @@ export type Scene = SceneFields & {
   /** "": konuşan karakter yok · bekliyor · tamam · atlandi (yüz bulunamadı) */
   lip_status: "" | "bekliyor" | "tamam" | "atlandi";
   lip_note: string;
-  /** Çekim çekim modu: 0 değilse bu sıradaki sahnenin görselini başka kadrajla kullanır. */
-  image_from: number;
-  shot: "" | "genis" | "orta" | "yakin";
-  tag: string;
 };
 
 export type Video = {

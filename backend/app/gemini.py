@@ -6,6 +6,7 @@ beklemelerle tekrar dener, olmazsa yedek modele geçer.
 
 import base64
 import json
+import re
 import logging
 import time
 from typing import Callable
@@ -19,6 +20,21 @@ RETRY_STATUSES = {429, 500, 502, 503, 504}
 BACKOFF_SECONDS = (3, 8)
 
 sleep: Callable[[float], None] = time.sleep
+clock: Callable[[], float] = time.time
+LONG_WAIT_SECONDS = 120  # Gemini bundan uzun beklemeyi söylüyorsa kota bitmiştir; yeniden denemek boşuna
+# Kotası biten model -> yeniden denenebileceği an. Ücretsiz Flash günde ~20 istek; bitince doğrudan yedeğe geçilir.
+_exhausted: dict[str, float] = {}
+
+
+def retry_after(message: str) -> float:
+    """Hata metnindeki "retry in 19h25m45s" / "retry in 31.5s" süresi (saniye); yoksa 0."""
+    m = re.search(r"retry in\s+((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)", message)
+    if not m or not m.group(1):
+        return 0.0
+    total = 0.0
+    for value, unit in re.findall(r"([\d.]+)([hms])", m.group(1)):
+        total += float(value) * {"h": 3600, "m": 60, "s": 1}[unit]
+    return total
 
 
 class GeminiError(Exception):
@@ -73,7 +89,12 @@ def generate_json(
         },
     }
     last_error = "Gemini'ye ulaşılamadı"
-    for model in dict.fromkeys(m for m in models if m):
+    candidates = list(dict.fromkeys(m for m in models if m))
+    usable = [m for m in candidates if _exhausted.get(m, 0) <= clock()]
+    if candidates and not usable:
+        hours = max(min(_exhausted[m] for m in candidates) - clock(), 0) / 3600
+        raise GeminiError(f"Gemini ücretsiz kotası doldu; yaklaşık {hours:.1f} saat sonra yenilenir.")
+    for model in usable:
         for attempt, wait in enumerate((0, *BACKOFF_SECONDS)):
             if wait:
                 sleep(wait)
@@ -92,8 +113,11 @@ def generate_json(
             message = _error_message(response)
             last_error = f"{model}: {response.status_code} {message}"
             log.warning("Gemini %s deneme %d: %s", model, attempt + 1, last_error)
-            if response.status_code == 429 and "per day" in message.lower():
-                break  # günlük kota bitti; beklemek işe yaramaz
+            wait_for = retry_after(message)
+            if response.status_code == 429 and ("per day" in message.lower() or wait_for > LONG_WAIT_SECONDS):
+                # Günlük kota bitti; beklemek işe yaramaz. Model kota yenilenene kadar atlanır.
+                _exhausted[model] = clock() + (wait_for or 3600)
+                break
             if response.status_code in (401, 403):
                 raise GeminiError(f"Gemini anahtarı reddedildi: {message}")
             if response.status_code not in RETRY_STATUSES:

@@ -31,6 +31,7 @@ class BulkIn(BaseModel):
 
 
 class SceneIn(BaseModel):
+    id: Optional[int] = None  # düzenlenen sahnenin kimliği (yeni eklenen sahnede yok)
     setting: str = ""
     description: str = ""
     speaker_character_id: Optional[int] = None
@@ -38,6 +39,9 @@ class SceneIn(BaseModel):
     emotion: str = ""
     camera: str = ""
     kind: str = "kamera"
+    image_from: int = 0  # çekim çekim: görselini aldığı sahnenin ESKİ sırası; kaydederken yeni sıraya çevrilir
+    shot: str = ""
+    tag: str = ""
 
 
 class StoryIn(BaseModel):

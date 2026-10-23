@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 from app.db import get_session
 from app.files import AUDIO_TYPES, delete_file, save_upload
 from app.models import Video, Workflow, WorkflowCharacter, now
-from app.validation import estimate_minutes, workflow_characters, workflow_missing
+from app.validation import estimate_minutes, image_minutes, workflow_characters, workflow_missing
 
 router = APIRouter(prefix="/api/workflows", tags=["workflowlar"])
 
@@ -39,8 +39,15 @@ def serialize(session: Session, wf: Workflow) -> dict:
         "character_names": [c.name for c in characters],
         "missing": workflow_missing(session, wf),
         "est_minutes": estimate_minutes(wf),
+        "est_image_minutes": image_minutes(wf, image_model=_image_model()),
         "video_count": video_count,
     }
+
+
+def _image_model() -> str:
+    from app.imaging import current_image_model  # imaging bu modülü dolaylı içe aktarıyor
+
+    return current_image_model()
 
 
 def get_or_404(session: Session, workflow_id: int) -> Workflow:

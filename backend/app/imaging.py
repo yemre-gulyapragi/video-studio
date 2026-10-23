@@ -58,7 +58,7 @@ FLUX_SIZES = {
 CANDIDATE_SIZE = (896, 1152)
 IMAGE_MODELS = {"flux": "FLUX.1 Kontext (karakter tutarlı, kaliteli)", "sdxl": "SDXL + IP-Adapter (hızlı)"}
 ACTIVE_VIDEO_STATUSES = ("gorsel_uretiliyor", "storyboard_onayi")
-PROMPT_BATCH = 60  # uzun videoda görsel istemleri bu kadar sahnelik gruplarla yazılır
+PROMPT_BATCH = 15  # görsel istemleri bu kadar sahnelik gruplarla yazılır (Flash-Lite 16 elemandan uzun diziyi reddediyor)
 
 PROMPT_SYSTEM = """You write image prompts for SDXL (Stable Diffusion XL). Output English only.
 - characters[].tag: compact appearance tag translated from the Turkish description: age, gender or species, hair, clothing, colors, distinctive features. 8-20 words. No names, no art-style words.
@@ -106,6 +106,9 @@ def flux_prompt(style: str, action: str, setting: str, tags: list[str]) -> str:
             f"Characters{order}: {who}. Keep each character's face, hair, clothes and colors exactly as in their "
             "reference image, but place them naturally in this new scene, not on the reference background."
         )
+        if len(tags) > 1:
+            # İki karakterde saç modeli ve aksesuar diğerine geçiyordu (oğlanda kızın tokaları).
+            parts.append("Each character keeps only their own hairstyle, hair accessories and outfit; never copy them to another character.")
     parts.append(f"Action: {action}.")
     parts.append("No text, no captions, no watermark.")
     return " ".join(parts)

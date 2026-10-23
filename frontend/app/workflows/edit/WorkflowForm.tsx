@@ -7,7 +7,10 @@ import { api, formatMinutes, getOptions } from "@/lib/api";
 import { desktop, useHasDesktop } from "@/lib/desktop";
 import type { Character, Option, Options, SettingsView, Workflow } from "@/lib/types";
 
-type Form = Omit<Workflow, "id" | "character_names" | "missing" | "est_minutes" | "video_count" | "narrator_voice_path">;
+type Form = Omit<
+  Workflow,
+  "id" | "character_names" | "missing" | "est_minutes" | "est_image_minutes" | "video_count" | "narrator_voice_path"
+>;
 
 const EMPTY: Form = {
   name: "",
@@ -316,6 +319,12 @@ export default function WorkflowForm({ home = false }: { home?: boolean }) {
             <Card className="text-sm text-slate-300">
               <div className="text-xs text-slate-500">Laptop tahmini (video başına)</div>
               <div className="mt-1 text-lg">{formatMinutes(saved.est_minutes)}</div>
+              {saved.est_image_minutes > 0 && (
+                <div className="text-xs text-slate-500">
+                  + görseller {formatMinutes(saved.est_image_minutes)} (storyboard, üretimden önce) · toplam{" "}
+                  {formatMinutes(saved.est_minutes + saved.est_image_minutes)}
+                </div>
+              )}
               <p className="mt-2 text-xs text-slate-500">Bu laptopta ölçülen sürelerden hesaplanır.</p>
             </Card>
           )}
