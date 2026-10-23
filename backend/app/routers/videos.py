@@ -319,7 +319,14 @@ def regenerate_scene(video_id: int, scene_id: int, data: RegenerateIn, session: 
     if not data.keep_seed:
         s.image_seed = imaging.new_seed()
     s.image_status, s.image_error = "bekliyor", ""
+    if s.image_from:
+        # Başka sahnenin görselini kullanan çekim yeniden üretilince kendi görseline geçer.
+        s.image_from = 0
+        s.image_prompt = s.image_prompt or s.description
     session.add(s)
+    for other in session.exec(select(Scene).where(Scene.video_id == v.id, Scene.image_from == s.order)):
+        other.image_status, other.image_error = "bekliyor", ""
+        session.add(other)
     if v.status == "gorsel_hatasi":
         v.error = ""
         v.status = "gorsel_uretiliyor"

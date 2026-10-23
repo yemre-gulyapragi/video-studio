@@ -25,6 +25,7 @@ class WorkflowIn(BaseModel):
     subtitle_style: Optional[str] = None
     general_prompt: str = ""
     scene_mode: str = "karma"
+    english_level: str = "A2"
     output_dir: str = ""
     character_ids: list[int] = []
 

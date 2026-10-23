@@ -18,6 +18,9 @@ DURATIONS = {
     180: "3 dk",
     300: "5 dk",
     600: "10 dk",
+    900: "15 dk",
+    1200: "20 dk",
+    1800: "30 dk",
 }
 
 LANGUAGES = {"tr": "Türkçe", "en": "İngilizce"}
@@ -33,7 +36,10 @@ CONTENT_TYPES = {
     "hikaye": "Hikaye / masal / dram",
     "anlatim": "Anlatımlı içerik",
     "skec": "Komedi skeçi",
+    "ingilizce": "Yavaş İngilizce öğrenme hikayesi (aile hikayesi, seviyeye göre)",
 }
+
+ENGLISH_LEVELS = {"A1": "A1 (başlangıç)", "A2": "A2 (temel)", "B1": "B1 (orta)"}
 
 NARRATOR_MODES = {
     "ayri": "Ayrı anlatıcı sesi",
@@ -45,11 +51,13 @@ SUBTITLE_STYLES = {
     "kelime": "Videoya gömülü, kelime kelime vurgulu",
     "klasik": "Videoya gömülü, klasik alt satır",
     "srt": "Sadece .srt dosyası",
+    "kutu": "Videoya gömülü, renkli kutu içinde tam replik (öğrenme kanalı)",
 }
 
 SCENE_MODES = {
     "karma": "Karma (konuşma ve aksiyon video, gerisi kamera hareketi)",
     "tam": "Tam video (her sahne gerçek klip)",
+    "cekim": "Çekim çekim (her replik ayrı çekim, kamera hareketli görsel; uzun videolar için hızlı)",
 }
 
 STORY_MODES = {"ai": "Yapay zeka yazar", "manuel": "Kendim yazarım"}
@@ -74,6 +82,7 @@ VIDEO_STATUSES = {
 }
 
 SECONDS_PER_SCENE = 7
+SECONDS_PER_SHOT = 5  # çekim çekim modunda bir replik
 
 PRODUCTION_STAGES = {
     "ses": "Seslendirme",
@@ -122,6 +131,7 @@ def all_options() -> dict:
         "narrator_modes": pairs(NARRATOR_MODES),
         "subtitle_styles": pairs(SUBTITLE_STYLES),
         "scene_modes": pairs(SCENE_MODES),
+        "english_levels": pairs(ENGLISH_LEVELS),
         "story_modes": pairs(STORY_MODES),
         "video_statuses": pairs(VIDEO_STATUSES),
         "production_stages": pairs(PRODUCTION_STAGES),

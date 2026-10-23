@@ -20,7 +20,7 @@ function SceneImage({ scene, aspect, onZoom }: { scene: Scene; aspect: string; o
     return (
       <button className={box} style={{ aspectRatio: aspect }} onClick={() => onZoom(scene.image_path!)} title="Büyüt">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={fileUrl(scene.image_path)} alt={`Sahne ${scene.order}`} className="h-full w-full object-cover" />
+        <img src={fileUrl(scene.image_path)} alt={`Sahne ${scene.order}`} loading="lazy" className="h-full w-full object-cover" />
         {BUSY.has(scene.image_status) && (
           <span className="absolute inset-0 flex items-center justify-center bg-black/50">
             <Spinner />
@@ -83,6 +83,13 @@ function SceneCard({
           <option value="kamera">kamera hareketi</option>
         </select>
       </div>
+      {(scene.tag || scene.image_from > 0 || scene.shot) && (
+        <p className="text-xs text-sky-400">
+          {[scene.tag, scene.shot && SHOT_LABEL[scene.shot], scene.image_from > 0 && `sahne ${scene.image_from}'in görseli`]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
       {scene.description && <p className="line-clamp-3 text-xs text-slate-500">{scene.description}</p>}
       {scene.image_status === "hata" && <p className="text-xs text-rose-400">{scene.image_error}</p>}
       {editable && (
@@ -113,6 +120,8 @@ function SceneCard({
     </div>
   );
 }
+
+const SHOT_LABEL: Record<string, string> = { genis: "geniş plan", orta: "orta plan", yakin: "yakın plan" };
 
 export default function StoryboardStep({ video, wf, aspect, act }: { video: Video; wf: Workflow | null; aspect: string; act: Act }) {
   const [zoom, setZoom] = useState<string | null>(null);

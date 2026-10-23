@@ -46,6 +46,16 @@ MODELS = [
      "models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"),
     (f"{HF}/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors",
      "models/vae/wan2.2_vae.safetensors"),
+    # Sahne görseli: FLUX.1 Kontext dev GGUF Q4_K_S (FLUX.1 [dev] Non-Commercial License), FLUX VAE ve CLIP-L,
+    # Turbo-Alpha 8 adım LoRA (alimama-creative, Apache 2.0 değil: FLUX dev türevi). Metin kodlayıcı T5 yukarıda.
+    (f"{HF}/QuantStack/FLUX.1-Kontext-dev-GGUF/resolve/2d083027732f81e5548620b57ac47da22d30aa5a/flux1-kontext-dev-Q4_K_S.gguf",
+     "models/diffusion_models/flux1-kontext-dev-Q4_K_S.gguf"),
+    (f"{HF}/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+     "models/vae/ae.safetensors"),
+    (f"{HF}/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
+     "models/text_encoders/clip_l.safetensors"),
+    (f"{HF}/alimama-creative/FLUX.1-Turbo-Alpha/resolve/7b29bf041b413949089d78b826a5c9726e3c8e50/diffusion_pytorch_model.safetensors",
+     "models/loras/flux1_turbo_alpha.safetensors"),
 ]
 IPADAPTER_NODE = "https://github.com/cubiq/ComfyUI_IPAdapter_plus"
 GGUF_NODE = "https://github.com/city96/ComfyUI-GGUF"

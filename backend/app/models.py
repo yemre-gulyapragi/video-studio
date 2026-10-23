@@ -28,6 +28,7 @@ class Workflow(SQLModel, table=True):
     subtitle_style: Optional[str] = None
     general_prompt: str = ""
     scene_mode: str = "karma"
+    english_level: str = "A2"  # içerik türü "ingilizce" iken hikayenin dil seviyesi
     output_dir: str = ""
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
@@ -91,6 +92,7 @@ class Video(SQLModel, table=True):
     music_path: Optional[str] = None
     music_approved: bool = False
     publish_text: str = ""  # baslik_aciklama.txt
+    thumbnail_text: str = ""  # kapak görselinde büyük yazan kısa ifade
     stage: str = ""  # üretim aşaması: ses | altyazi | klip | dudak | birlestirme
     duration_sec: float = 0.0  # final videonun süresi
     worker: str = "laptop"
@@ -137,6 +139,11 @@ class Scene(SQLModel, table=True):
     # "": gerekmez | bekliyor | tamam | atlandi (yüz bulunamadı; klip olduğu gibi kalır)
     lip_status: str = ""
     lip_note: str = ""
+    # Çekim çekim modu: 0 ise kendi görseli üretilir; doluysa o sıradaki sahnenin görseli kullanılır
+    # (aynı kareden farklı kadraj). Açılış özetindeki sahneler sonraki sahnelerin görselini alır.
+    image_from: int = 0
+    shot: str = ""  # genis | orta | yakin (kadraj; aynı görselde yakın plan kırpılarak elde edilir)
+    tag: str = ""  # ekranın üstünde yazan etiket, ör. "LATER IN THIS EPISODE..."
 
 
 class MusicTrack(SQLModel, table=True):

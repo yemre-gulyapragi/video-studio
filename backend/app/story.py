@@ -32,7 +32,27 @@ CONTENT_RULES = {
     "hikaye": "Giriş, gelişme ve sonuç olan bütün bir hikaye. Küçük bir sorun veya merak, çözüm ve sıcak bir kapanış.",
     "anlatim": "Bilgi veren akıcı bir anlatım. Her sahne tek bir fikir veya bilgi taşır; sonda kısa bir özet veya çağrı.",
     "skec": "Kısa komedi skeci. Hızlı diyaloglar, net bir kurulum ve son sahnede bir espri (punchline).",
+    "ingilizce": (
+        "İngilizce öğrenenler için yavaş İngilizce aile hikayesi. Günlük hayattan bir olay: küçük bir sorun, "
+        "merak ve heyecan, sıcak bir çözüm. Karakterler birbiriyle doğal, günlük konuşma kalıplarıyla konuşur "
+        "(selamlaşma, istek, duygu, tarif). Bir kelime teması seç (ör. mutfak, hastane, okul) ve o temanın "
+        "kelimelerini hikaye boyunca tekrar tekrar, bağlamıyla kullan. Anlatım yerine diyalog ağırlıklı."
+    ),
 }
+LEVEL_RULES = {
+    "A1": "Seviye A1: çok kısa, basit cümleler (en çok 8 kelime), geniş zaman ve şimdiki zaman, en temel kelimeler.",
+    "A2": (
+        "Seviye A2: kısa ve net cümleler (en çok 12 kelime), basit geçmiş zaman serbest, günlük kelimeler; deyim ve "
+        "argo yok; zor bir kelime gerekiyorsa aynı cümlede basitçe açıklanır."
+    ),
+    "B1": "Seviye B1: doğal ama net cümleler (en çok 16 kelime), yaygın deyimler kullanılabilir.",
+}
+# Yavaş İngilizcede saniyede söylenen kelime (seslendirme de buna göre yavaşlatılır).
+SLOW_WORDS_PER_SECOND = {"A1": 1.5, "A2": 1.8, "B1": 2.1}
+PART_SHOTS = 30  # uzun videoda Gemini'nin bir çağrıda yazdığı çekim sayısı
+SINGLE_CALL_LIMIT = 40  # bundan fazla çekim bölüm bölüm yazılır
+TEASER_SHOTS = 3
+TEASER_TAG = "LATER IN THIS EPISODE..."
 
 SYSTEM_PROMPT = """Sen kısa sosyal medya videoları ve çocuk animasyonları yazan deneyimli bir senaristsin.
 Çıktın doğrudan bir video üretim hattına girer: her sahne yaklaşık {seconds} saniyelik tek bir görsel veya klip ve onun seslendirmesidir.
@@ -56,10 +76,33 @@ KIND_RULE_MIXED = (
     've durağan anlar "kamera" (kamera hareketli fotoğraf). Sahnelerin yaklaşık yarısı "video" olsun.'
 )
 KIND_RULE_FULL = '- kind: her sahne "video".'
+SHOT_RULE = (
+    '- kind: her çekim "kamera" (görsel üzerinde kamera hareketi).\n'
+    '- image: yer, karedeki karakterler veya eylem belirgin biçimde değişiyorsa "yeni" (yeni görsel çizilir); '
+    'aynı yerde, aynı karakterlerle konuşma sürüyorsa "onceki" (önceki görsel başka bir kadrajla tekrar kullanılır). '
+    'Çekimlerin yaklaşık yarısı "onceki" olsun; aynı görsel en çok 3 çekim art arda kullanılsın. İlk çekim her zaman "yeni".\n'
+    '- shot: "genis" (ortamın tamamı), "orta" (karakterler belden yukarı) veya "yakin" (konuşan karakterin yüzü). '
+    'Sinema dili kullan: yeni bir yerde önce genis, konuşmada orta ve yakin dönüşümlü; duygusal anlarda yakin.\n'
+    "- line: her çekimde tek kısa replik; uzun konuşmayı birden çok çekime böl."
+)
+
+
+def shot_mode(wf: Workflow) -> bool:
+    return wf.scene_mode == "cekim"
+
+
+def seconds_per_scene(wf: Workflow) -> int:
+    return options.SECONDS_PER_SHOT if shot_mode(wf) else options.SECONDS_PER_SCENE
 
 
 def scene_count(wf: Workflow) -> int:
-    return max(2, math.ceil((wf.duration_sec or 30) / options.SECONDS_PER_SCENE))
+    return max(2, math.ceil((wf.duration_sec or 30) / seconds_per_scene(wf)))
+
+
+def words_per_second(wf: Workflow) -> float:
+    if wf.content_type == "ingilizce":
+        return SLOW_WORDS_PER_SECOND.get(wf.english_level, SLOW_WORDS_PER_SECOND["A2"])
+    return WORDS_PER_SECOND.get(wf.language or "", 2.0)
 
 
 def speaker_options(session: Session, wf: Workflow) -> dict[str, int | None]:
@@ -72,7 +115,7 @@ def speaker_options(session: Session, wf: Workflow) -> dict[str, int | None]:
 
 
 def build_schema(speakers: list[str], count: int, scene_mode: str) -> dict:
-    kinds = ["video", "kamera"] if scene_mode == "karma" else ["video"]
+    kinds = {"karma": ["video", "kamera"], "cekim": ["kamera"]}.get(scene_mode, ["video"])
     text = {"type": "string"}
     scene = {
         "type": "object",
@@ -87,6 +130,10 @@ def build_schema(speakers: list[str], count: int, scene_mode: str) -> dict:
         },
         "required": ["setting", "description", "speaker", "line", "emotion", "camera", "kind"],
     }
+    if scene_mode == "cekim":
+        scene["properties"]["image"] = {"type": "string", "enum": ["yeni", "onceki"]}
+        scene["properties"]["shot"] = {"type": "string", "enum": ["genis", "orta", "yakin"]}
+        scene["required"] += ["image", "shot"]
     return {
         "type": "object",
         "properties": {
@@ -127,18 +174,34 @@ def _scene_dicts(session: Session, video: Video) -> list[dict]:
     return result
 
 
-def build_request(session: Session, wf: Workflow, video: Video) -> tuple[str, str, dict]:
-    count = scene_count(wf)
-    lang = LANGUAGE_NAMES.get(wf.language or "", "Türkçe")
-    words = int(options.SECONDS_PER_SCENE * WORDS_PER_SECOND.get(wf.language or "", 2.0))
-    system = SYSTEM_PROMPT.format(
-        seconds=options.SECONDS_PER_SCENE,
-        lang=lang,
+def kind_rule(wf: Workflow) -> str:
+    return {"karma": KIND_RULE_MIXED, "cekim": SHOT_RULE}.get(wf.scene_mode, KIND_RULE_FULL)
+
+
+def system_prompt(wf: Workflow) -> str:
+    seconds = seconds_per_scene(wf)
+    words = int(seconds * words_per_second(wf))
+    return SYSTEM_PROMPT.format(
+        seconds=seconds,
+        lang=LANGUAGE_NAMES.get(wf.language or "", "Türkçe"),
         words=words,
         min_words=max(3, round(words * 0.6)),
         no_speaker=options.NO_SPEAKER_LABEL,
-        kind_rule=KIND_RULE_MIXED if wf.scene_mode == "karma" else KIND_RULE_FULL,
+        kind_rule=kind_rule(wf),
     )
+
+
+def content_rule(wf: Workflow) -> str:
+    rule = CONTENT_RULES.get(wf.content_type or "", "")
+    if wf.content_type == "ingilizce":
+        rule += " " + LEVEL_RULES.get(wf.english_level, LEVEL_RULES["A2"])
+    return rule
+
+
+def build_request(session: Session, wf: Workflow, video: Video) -> tuple[str, str, dict]:
+    count = scene_count(wf)
+    lang = LANGUAGE_NAMES.get(wf.language or "", "Türkçe")
+    system = system_prompt(wf)
     speakers = list(speaker_options(session, wf))
     platform = options.PLATFORMS.get(wf.platform or "", {})
     style = options.STYLES.get(wf.style or "", "")
@@ -155,8 +218,7 @@ def build_request(session: Session, wf: Workflow, video: Video) -> tuple[str, st
         f"Süre: {options.DURATIONS.get(wf.duration_sec or 0, '-')} · Sahne sayısı: tam olarak {count}",
         f"Dil: {lang}",
         f"Görsel tarz: {style or '-'}",
-        f"İçerik türü: {options.CONTENT_TYPES.get(wf.content_type or '', '-')}. "
-        f"{CONTENT_RULES.get(wf.content_type or '', '')}",
+        f"İçerik türü: {options.CONTENT_TYPES.get(wf.content_type or '', '-')}. {content_rule(wf)}",
         f"Anlatıcı: {_narrator_text(session, wf)}",
         f"Konuşmacı listesi: {', '.join(speakers)}",
         "",
@@ -264,6 +326,29 @@ def limit_video_scenes(scenes: list[dict], speakers: dict[str, int | None]) -> N
             scenes[i]["kind"] = "kamera"
 
 
+def image_sources(scenes: list[dict]) -> list[int]:
+    """Her çekimin görselini aldığı sahne sırası (0: kendi görseli). "onceki" çekim en yakın kendi görselli
+    çekimi kullanır; aynı görsel en çok 3 çekim sürer. "teaser_of" (açılış özeti) gösterdiği çekimin görselini alır."""
+    own: list[int] = []  # çekimin gösterdiği görselin üretildiği sıra (1'den)
+    result: list[int] = []
+    run = 0
+    for i, raw in enumerate(scenes):
+        after_teaser = i > 0 and "teaser_of" in scenes[i - 1]
+        if "teaser_of" not in raw and raw.get("image") == "onceki" and i > 0 and not after_teaser and run < 3:
+            own.append(own[-1])
+            result.append(own[-1])
+            run += 1
+        else:
+            own.append(i + 1)
+            result.append(0)
+            run = 1
+    for i, raw in enumerate(scenes):
+        k = raw.get("teaser_of")
+        if isinstance(k, int) and 0 <= k < len(scenes) and "teaser_of" not in scenes[k]:
+            result[i] = own[k]
+    return result
+
+
 def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[dict], by_name: bool) -> None:
     """Sahneleri baştan yazar. by_name: speaker alanı ad mı (Gemini) yoksa karakter id mi (arayüz)."""
     for old in session.exec(select(Scene).where(Scene.video_id == video.id)):
@@ -272,6 +357,7 @@ def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[di
     session.flush()
     mapping = speaker_options(session, wf)
     valid_ids = {cid for cid in mapping.values() if cid}
+    image_from = image_sources(scenes) if shot_mode(wf) else [0] * len(scenes)
     for i, raw in enumerate(scenes):
         if by_name:
             speaker_id = mapping.get(str(raw.get("speaker", "")))
@@ -280,7 +366,7 @@ def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[di
             speaker_id = raw.get("speaker_character_id")
             speaker_id = speaker_id if speaker_id in valid_ids else None
             silent = False
-        kind = "video" if wf.scene_mode == "tam" else raw.get("kind")
+        kind = {"tam": "video", "cekim": "kamera"}.get(wf.scene_mode, raw.get("kind"))
         session.add(
             Scene(
                 video_id=video.id,
@@ -292,9 +378,134 @@ def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[di
                 emotion=str(raw.get("emotion", "")).strip(),
                 camera=str(raw.get("camera", "")).strip(),
                 kind=kind if kind in ("video", "kamera") else "kamera",
+                image_from=image_from[i],
+                shot=raw.get("shot") if raw.get("shot") in ("genis", "orta", "yakin") else "",
+                tag=str(raw.get("tag", "")).strip()[:60],
             )
         )
     session.flush()
+
+
+OUTLINE_SYSTEM = """Sen uzun aile hikayeleri yazan deneyimli bir senaristsin. Şimdi yalnızca bölüm planını yazıyorsun; çekimler sonra bölüm bölüm yazılacak.
+- title: videonun başlığı, video dilinde; merak uyandıran kısa bir cümle.
+- summary: hikayenin 1-2 cümlelik özeti, Türkçe.
+- theme: hikayenin kelime teması (ör. "mutfak ve yemek"), Türkçe.
+- parts: istenen sayıda bölüm, sırayla. Her bölüm için summary: o bölümde ne olduğu (2-3 cümle, Türkçe) ve setting: geçtiği yer (Türkçe, aynı yer için aynı ifade).
+- Bölümler birlikte giriş, gelişme ve sonucu olan tek bir bütün hikaye oluşturur. İlk bölüm merak uyandırır; ortada bir sorun büyür; son bölüm sıcak bir kapanış ve kısa bir ders içerir."""
+
+TEASER_SYSTEM = """Videonun başına konacak kısa merak kancasını seçiyorsun: hikayenin sonraki bir anından tam olarak 3 çekim, izleyiciyi "ne olacak?" diye merakta bırakacak en heyecanlı ya da duygusal an. Sonucu (çözümü) ele vermeyen bir an seç.
+- teaser: seçilen 3 çekimin numarası (n), artan sırada; tercihen art arda.
+- after_tag: kancadan sonra asıl hikaye başlarken ekranda yazacak kısa etiket, video dilinde ve büyük harfle (ör. "EARLIER THAT DAY...", "THAT MORNING...")."""
+
+
+def part_sizes(count: int) -> list[int]:
+    parts = math.ceil(count / PART_SHOTS)
+    base, extra = divmod(count, parts)
+    return [base + (1 if i < extra else 0) for i in range(parts)]
+
+
+def build_long_plan(session: Session, wf: Workflow, video: Video) -> dict:
+    """Uzun video için Gemini'ye gidecek her şey (bölüm planı, bölümler, kanca) tek seferde hazırlanır."""
+    system, prompt, _ = build_request(session, wf, video)
+    count = scene_count(wf)
+    sizes = part_sizes(count)
+    prompt = prompt.replace(
+        f"Sahne sayısı: tam olarak {count}", f"Toplam çekim sayısı: {count} ({len(sizes)} bölüm halinde yazılır)"
+    )
+    return {
+        "system": system,
+        "prompt": prompt,
+        "sizes": sizes,
+        "speakers": list(speaker_options(session, wf)),
+        "scene_mode": wf.scene_mode,
+        "teaser": shot_mode(wf),
+    }
+
+
+def write_long(key: str, models: list[str], plan: dict) -> tuple[dict, str]:
+    """Önce bölüm planı, sonra her bölümün çekimleri, en sonda açılış kancası (çekim çekim modunda)."""
+    sizes = plan["sizes"]
+    text = {"type": "string"}
+    outline_schema = {
+        "type": "object",
+        "properties": {
+            "title": text,
+            "summary": text,
+            "theme": text,
+            "parts": {
+                "type": "array",
+                "minItems": len(sizes),
+                "maxItems": len(sizes),
+                "items": {"type": "object", "properties": {"summary": text, "setting": text}, "required": ["summary", "setting"]},
+            },
+        },
+        "required": ["title", "summary", "theme", "parts"],
+    }
+    outline, model = gemini.generate_json(
+        key, models, OUTLINE_SYSTEM, plan["prompt"] + f"\n\n# Görev\nTam olarak {len(sizes)} bölümlük planı yaz.", outline_schema
+    )
+    parts = outline.get("parts") or []
+    scenes: list[dict] = []
+    for k, size in enumerate(sizes):
+        part = parts[k] if k < len(parts) else {"summary": "", "setting": ""}
+        recent = "\n".join(f'{s["speaker"]}: {s["line"]}' for s in scenes[-8:] if s.get("line"))
+        prompt = "\n".join(
+            [
+                plan["prompt"],
+                "",
+                "# Bölüm planı",
+                json.dumps(
+                    {"title": outline.get("title", ""), "theme": outline.get("theme", ""), "parts": parts}, ensure_ascii=False
+                ),
+                "",
+                f"# Şimdi yazılacak: bölüm {k + 1}/{len(sizes)}",
+                f"{part.get('summary', '')} (yer: {part.get('setting', '')})",
+                f"Yalnızca bu bölümü yaz: tam olarak {size} çekim. Önceki bölümün kaldığı yerden devam et; "
+                "kapanış yalnızca son bölümde olur.",
+                *(["", "# Önceki bölümün son replikleri", recent] if recent else []),
+            ]
+        )
+        data, model = gemini.generate_json(
+            key, models, plan["system"], prompt, build_schema(plan["speakers"], size, plan["scene_mode"])
+        )
+        got = data.get("scenes") or []
+        if got and plan["teaser"]:
+            got[0]["image"] = "yeni"  # her bölüm yeni bir görselle açılır
+        scenes += got
+    result = {"title": outline.get("title", ""), "summary": outline.get("summary", ""), "scenes": scenes}
+    if plan["teaser"] and len(scenes) >= 20:
+        result["scenes"] = add_teaser(key, models, scenes)
+    return result, model
+
+
+def add_teaser(key: str, models: list[str], scenes: list[dict]) -> list[dict]:
+    """Başa sonraki bir andan 3 çekimlik kanca ekler; kancadan sonraki ilk çekime "EARLIER THAT DAY..." yazar.
+    Kanca seçilemezse hikaye kancasız kalır (iş durmaz)."""
+    listing = "\n".join(
+        f'{n}. {s.get("speaker", "")}: {s.get("line", "")} [{s.get("description", "")}]' for n, s in enumerate(scenes, 1)
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "teaser": {"type": "array", "minItems": TEASER_SHOTS, "maxItems": TEASER_SHOTS, "items": {"type": "integer"}},
+            "after_tag": {"type": "string"},
+        },
+        "required": ["teaser", "after_tag"],
+    }
+    try:
+        data, _ = gemini.generate_json(key, models, TEASER_SYSTEM, listing, schema)
+    except gemini.GeminiError as exc:
+        log.warning("Açılış kancası seçilemedi: %s", exc)
+        return scenes
+    picks = sorted({n for n in data.get("teaser", []) if isinstance(n, int) and len(scenes) // 3 < n <= len(scenes)})
+    if not picks:
+        return scenes
+    # teaser_of: kanca başa eklendikten sonra gösterilen çekimin listedeki yeri (0'dan).
+    teaser = [{**scenes[n - 1], "kind": "kamera", "teaser_of": len(picks) + n - 1, "tag": TEASER_TAG} for n in picks]
+    body = [dict(s) for s in scenes]
+    body[0]["tag"] = str(data.get("after_tag", "")).strip().upper()[:40] or "EARLIER THAT DAY..."
+    body[0]["image"] = "yeni"
+    return teaser + body
 
 
 def write_story(video_id: int) -> None:
@@ -307,15 +518,21 @@ def write_story(video_id: int) -> None:
         key = settings["gemini_api_key"]
         models = [settings["gemini_model"], settings["gemini_fallback_model"]]
         offline = video.story_mode == "manuel" and not key
+        long = not offline and scene_count(wf) > SINGLE_CALL_LIMIT
         if offline:
             data, model = naive_split(session, wf, video), "basit bölme"
+        elif long:
+            plan = build_long_plan(session, wf, video)
         else:
             system, prompt, schema = build_request(session, wf, video)
 
     error = ""
     if not offline:
         try:
-            data, model = gemini.generate_json(key, models, system, prompt, schema)
+            if long:
+                data, model = write_long(key, models, plan)
+            else:
+                data, model = gemini.generate_json(key, models, system, prompt, schema)
             if not data.get("scenes"):
                 raise gemini.GeminiError("Gemini hiç sahne döndürmedi")
         except gemini.GeminiError as exc:

@@ -115,9 +115,30 @@ def zoom_amount(seconds: float) -> float:
     return round(min(max(seconds * ZOOM_PER_SECOND, lo), hi), 4)
 
 
-def _motion(motion: str, frames: int, zoom: float) -> tuple[str, str, str]:
+@dataclass
+class Framing:
+    """Aynı görselden farklı çekim: base > 1 görselin bir kısmına yakınlaşır, focus o kısmın merkezi (0-1)."""
+
+    base: float = 1.0
+    fx: float = 0.5
+    fy: float = 0.5
+
+
+WIDE = Framing()
+# Kadraj adı -> (temel yakınlaşma, odağın dikey yeri). Yüzler karenin üst yarısında durur.
+SHOTS = {"genis": (1.0, 0.5), "orta": (1.22, 0.42), "yakin": (1.5, 0.34)}
+
+
+def framing_for(shot: str, fx: float) -> Framing:
+    base, fy = SHOTS.get(shot, SHOTS["genis"])
+    return Framing(base, min(max(fx, 0.0), 1.0) if base > 1 else 0.5, fy)
+
+
+def _motion(motion: str, frames: int, zoom: float, framing: Framing = WIDE) -> tuple[str, str, str]:
     # Yumuşak başlayıp yumuşak biten ilerleme (ease-in-out); doğrusal hareket robotik görünüyordu.
     p = f"((1-cos(PI*on/{max(frames - 1, 1)}))/2)"
+    if framing != WIDE:
+        return _framed_motion(motion, p, zoom, framing)
     cx, cy = "(iw-iw/zoom)/2", "(ih-ih/zoom)/2"
     full = f"{1 + zoom}"
     return {
@@ -130,10 +151,26 @@ def _motion(motion: str, frames: int, zoom: float) -> tuple[str, str, str]:
     }[motion]
 
 
-def render_still(image: Path, out: Path, seconds: float, motion: str, width: int, height: int) -> None:
+def _framed_motion(motion: str, p: str, zoom: float, f: Framing) -> tuple[str, str, str]:
+    """Yakın/orta plan: odak noktası etrafında küçük hareket; kare görselin dışına taşmaz."""
+    z = {
+        "zoom_in": f"{f.base}+{zoom}*{p}",
+        "zoom_out": f"{f.base + zoom}-{zoom}*{p}",
+    }.get(motion, f"{f.base + zoom}")
+    drift = round(zoom * 0.5, 4)
+    dx = {"pan_right": f"({p}-0.5)*{drift}", "pan_left": f"(0.5-{p})*{drift}"}.get(motion, "0")
+    dy = {"pan_down": f"({p}-0.5)*{drift}", "pan_up": f"(0.5-{p})*{drift}"}.get(motion, "0")
+    x = f"max(0,min(iw-iw/zoom,({f.fx}+{dx})*iw-iw/zoom/2))"
+    y = f"max(0,min(ih-ih/zoom,({f.fy}+{dy})*ih-ih/zoom/2))"
+    return z, x, y
+
+
+def render_still(
+    image: Path, out: Path, seconds: float, motion: str, width: int, height: int, framing: Framing = WIDE
+) -> None:
     """Görselden kamera hareketli klip. Titreme olmasın diye görsel önce iki katına büyütülür."""
     frames = max(int(round(seconds * FPS)), 2)
-    z, x, y = _motion(motion, frames, zoom_amount(seconds))
+    z, x, y = _motion(motion, frames, zoom_amount(seconds), framing)
     vf = (
         f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase:flags=lanczos,"
         f"crop={width * 2}:{height * 2},"
@@ -172,10 +209,11 @@ def fit_clip(segments: list[Path], out: Path, seconds: float, width: int, height
     tmp.replace(out)
 
 
-def scene_cuts(settings: list[str]) -> list[bool]:
-    """Aynı mekânda geçen ardışık sahneler arasında düz kesme; mekân değişince yumuşak geçiş."""
+def scene_cuts(settings: list[str], hard: bool = False) -> list[bool]:
+    """Aynı mekânda geçen ardışık sahneler arasında düz kesme; mekân değişince yumuşak geçiş.
+    hard: çekim çekim modu; mekân yazılmamış çekimler de düz kesmeyle geçer (konuşmada her çekim değişir)."""
     norm = [s.translate(TR_FOLD).lower().strip() for s in settings]
-    return [False] + [bool(a) and a == b for a, b in zip(norm, norm[1:])]
+    return [False] + [(bool(a) or hard) and a == b for a, b in zip(norm, norm[1:])]
 
 
 def last_frame(video: Path, out: Path) -> None:
@@ -186,6 +224,50 @@ def cover(image: Path, out: Path, width: int, height: int) -> None:
     run(["-i", str(image), "-vf",
          f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}",
          "-frames:v", "1", "-q:v", "2", str(out)])
+
+
+THUMB_FONT = Path("C:/Windows/Fonts/ARLRDBD.TTF")
+THUMB_FALLBACK_FONT = Path("C:/Windows/Fonts/arialbd.ttf")
+
+
+def _font_arg() -> str:
+    font = THUMB_FONT if THUMB_FONT.exists() else THUMB_FALLBACK_FONT
+    if not font.exists():
+        return ""
+    # Sürücü harfi atılır: FFmpeg filtre dilinde ':' ayraçtır; çalışma klasörü aynı sürücüde.
+    return f"fontfile={font.as_posix().split(':', 1)[-1]}:"
+
+
+def thumbnail(image: Path, out: Path, width: int, height: int, headline: str, title: str, badge: str, color: str,
+              work: Path) -> None:
+    """Kanal kapağı: sahne görseli, büyük beyaz başlık (ör. SLOW ENGLISH), altında sarı kısa ifade, köşede rozet.
+    Metinler dosyadan okunur (tırnak ve iki nokta kaçırma derdi olmasın)."""
+    work.mkdir(parents=True, exist_ok=True)
+    short = min(width, height)
+    hex_color = color.strip().lstrip("#") if len(color.strip().lstrip("#")) == 6 else "2F5FD0"
+    font = _font_arg()
+    texts = {"baslik": headline, "ifade": title, "rozet": badge}
+    for name, text in texts.items():
+        (work / f"kapak_{name}.txt").write_text(text, encoding="utf-8")
+    filters = [f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"]
+    # Yazının okunması için alt kısım hafif karartılır.
+    filters.append(f"drawbox=x=0:y=ih*0.55:w=iw:h=ih*0.45:color=black@0.25:t=fill")
+    if headline:
+        filters.append(
+            f"drawtext={font}textfile=kapak_baslik.txt:fontsize={int(short * 0.17)}:fontcolor=white:"
+            f"borderw={int(short * 0.012)}:bordercolor=0x{hex_color}:x=w*0.04:y=h*0.56"
+        )
+    if title:
+        filters.append(
+            f"drawtext={font}textfile=kapak_ifade.txt:fontsize={int(short * 0.085 * min(1.0, 22 / max(len(title), 1)))}:fontcolor=0xFFD21F:"
+            f"borderw={int(short * 0.008)}:bordercolor=0x1A1A40:x=w*0.045:y=h*0.80"
+        )
+    if badge:
+        filters.append(
+            f"drawtext={font}textfile=kapak_rozet.txt:fontsize={int(short * 0.07)}:fontcolor=white:box=1:"
+            f"boxcolor=0x{hex_color}:boxborderw={int(short * 0.02)}:x=w-tw-w*0.04:y=h*0.05"
+        )
+    run(["-i", str(image), "-vf", ",".join(filters), "-frames:v", "1", "-q:v", "2", str(out)], cwd=work)
 
 
 def shrink_image(src: Path, dst: Path, max_side: int) -> None:
@@ -235,38 +317,90 @@ class Final:
     cuts: list[bool] = field(default_factory=list)
 
 
+CHUNK_CLIPS = 30  # bundan fazla klip görüntüsü parça parça birleştirilir (tek FFmpeg grafiği kaldırmaz)
+
+
+def _transition(job: Final, i: int) -> float:
+    # Kesme tek karelik geçiştir; zamanlama yumuşak geçişle aynı kalır, ses ve dudak kayması olmaz.
+    return 1 / FPS if i < len(job.cuts) and job.cuts[i] else XFADE
+
+
+def _xfade_chain(job: Final, first: int, last: int) -> tuple[list[str], str]:
+    """first..last-1 numaralı klipleri (girdi sırası 0'dan) geçişlerle zincirler; çıkış etiketini döner."""
+    graph, prev = [], "[0:v]"
+    for i in range(first + 1, last):
+        k = i - first
+        offset = job.starts[i] - job.starts[first]
+        graph.append(f"{prev}[{k}:v]xfade=transition=fade:duration={_transition(job, i):.4f}:offset={offset:.3f}[x{k}]")
+        prev = f"[x{k}]"
+    return graph, prev
+
+
+def _audio_graph(job: Final, voice_index: int) -> list[str]:
+    stereo = "aformat=sample_rates=48000:channel_layouts=stereo"
+    master = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+    if not job.music:
+        return [f"[{voice_index}:a]{stereo},{master}[aout]"]
+    fade_out = max(job.total - 2.0, 0)
+    return [
+        f"[{voice_index}:a]{stereo},asplit=2[voice][key]",
+        f"[{voice_index + 1}:a]{stereo},atrim=0:{job.total:.3f},asetpts=N/SR/TB,volume={job.music_volume:.3f},"
+        f"afade=t=in:d=1,afade=t=out:st={fade_out:.3f}:d=2[bed]",
+        "[bed][key]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=400[duck]",
+        f"[voice][duck]amix=inputs=2:normalize=0:duration=first,{master}[aout]",
+    ]
+
+
+def chunk_bounds(n: int, cuts: list[bool], size: int = CHUNK_CLIPS) -> list[int]:
+    """Parça sınırları (klip sırası). Sınır tercihen düz kesmeye denk gelir; yumuşak geçiş bölünmesin."""
+    bounds, a = [0], 0
+    while n - a > size:
+        window = [b for b in range(a + size // 2, a + size + 1) if b < len(cuts) and cuts[b]]
+        a = window[-1] if window else a + size
+        bounds.append(a)
+    return bounds + [n]
+
+
+def _video_track(job: Final, work: Path) -> Path:
+    """Çok klipli videonun görüntüsü: parçalar ayrı kodlanır, sonra yeniden kodlamadan uç uca eklenir."""
+    bounds = chunk_bounds(len(job.clips), job.cuts)
+    parts = []
+    for k, (a, b) in enumerate(zip(bounds, bounds[1:])):
+        length = (job.starts[b] if b < len(job.clips) else job.total) - job.starts[a]
+        graph, label = _xfade_chain(job, a, b)
+        graph.append(f"{label}format=yuv420p[v]")
+        part = work / f"parca_{k:03d}.mp4"
+        inputs = [x for c in job.clips[a:b] for x in ("-i", str(c))]
+        script = work / f"parca_{k:03d}.txt"
+        script.write_text(";\n".join(graph), encoding="utf-8")
+        run([*inputs, "-/filter_complex", script.name, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast",
+             "-crf", "16", "-r", str(FPS), "-t", f"{length:.3f}", part.name], cwd=work)
+        parts.append(part)
+    listing = work / "parcalar.txt"
+    listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    track = work / "goruntu.mp4"
+    run(["-f", "concat", "-safe", "0", "-i", listing.name, "-c", "copy", track.name], cwd=work)
+    for part in parts:
+        part.unlink(missing_ok=True)
+    return track
+
+
 def compose(job: Final, work: Path) -> None:
     n = len(job.clips)
-    inputs: list[str] = []
-    for c in job.clips:
-        inputs += ["-i", str(c)]
+    subs = f"ass={job.ass.name}," if job.ass else ""
+    if n > CHUNK_CLIPS:
+        inputs = ["-i", str(_video_track(job, work))]
+        graph = [f"[0:v]{subs}format=yuv420p[vout]"]
+        voice_index = 1
+    else:
+        inputs = [x for c in job.clips for x in ("-i", str(c))]
+        graph, label = _xfade_chain(job, 0, n)
+        graph.append(f"{label}{subs}format=yuv420p[vout]")
+        voice_index = n
     inputs += ["-i", str(job.voice)]
     if job.music:
         inputs += ["-stream_loop", "-1", "-i", str(job.music)]
-
-    graph = []
-    prev = "[0:v]"
-    for i in range(1, n):
-        # Kesme tek karelik geçiştir; zamanlama yumuşak geçişle aynı kalır, ses ve dudak kayması olmaz.
-        duration = 1 / FPS if i < len(job.cuts) and job.cuts[i] else XFADE
-        graph.append(f"{prev}[{i}:v]xfade=transition=fade:duration={duration:.4f}:offset={job.starts[i]:.3f}[x{i}]")
-        prev = f"[x{i}]"
-    subs = f"ass={job.ass.name}," if job.ass else ""
-    graph.append(f"{prev}{subs}format=yuv420p[vout]")
-
-    stereo = "aformat=sample_rates=48000:channel_layouts=stereo"
-    master = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
-    if job.music:
-        fade_out = max(job.total - 2.0, 0)
-        graph += [
-            f"[{n}:a]{stereo},asplit=2[voice][key]",
-            f"[{n + 1}:a]{stereo},atrim=0:{job.total:.3f},asetpts=N/SR/TB,volume={job.music_volume:.3f},"
-            f"afade=t=in:d=1,afade=t=out:st={fade_out:.3f}:d=2[bed]",
-            "[bed][key]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=400[duck]",
-            f"[voice][duck]amix=inputs=2:normalize=0:duration=first,{master}[aout]",
-        ]
-    else:
-        graph.append(f"[{n}:a]{stereo},{master}[aout]")
+    graph += _audio_graph(job, voice_index)
 
     script = work / "graph.txt"
     script.write_text(";\n".join(graph), encoding="utf-8")

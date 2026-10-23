@@ -203,6 +203,64 @@ def ass_word_by_word(all_cues: list[Cue], width: int, height: int, language: str
     return header + "\n".join(lines) + "\n"
 
 
+def ass_color(hex_rgb: str, alpha: int = 0) -> str:
+    """#RRGGBB -> ASS &HAABBGGRR. Geçersizse koyu mavi."""
+    h = hex_rgb.strip().lstrip("#")
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", h):
+        h = "2F5FD0"
+    return f"&H{alpha:02X}{h[4:6]}{h[2:4]}{h[0:2]}".upper()
+
+
+@dataclass
+class Overlay:
+    """Ekranda bir süre duran etiket (ör. "LATER IN THIS EPISODE...")."""
+
+    start: float
+    end: float
+    text: str
+
+
+def ass_box(
+    lines: list[Cue], width: int, height: int, color: str, badge: str = "", tags: list[Overlay] | None = None,
+    total: float = 0.0, font: str = "Arial Rounded MT Bold",
+) -> str:
+    """Öğrenme kanalı stili: replik bütün olarak, alt ortada renkli kutu içinde; köşede seviye rozeti,
+    sol üstte bölüm etiketleri."""
+    short = min(width, height)
+    vertical = height > width
+    box = ass_color(color)
+    size = int(short * (0.05 if vertical else 0.058))
+    pad = round(short * 0.014, 1)
+    margin = int(width * 0.08)
+    style = (
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
+        f"Style: Default,{font},{size},&H00FFFFFF,&H00FFFFFF,{box},{box},-1,0,0,0,100,100,0,0,3,{pad},0,2,"
+        f"{margin},{margin},{int(height * (0.12 if vertical else 0.085))},1\n"
+        f"Style: Badge,{font},{int(size * 0.62)},&H00FFFFFF,&H00FFFFFF,{box},{box},-1,0,0,0,100,100,0,0,3,"
+        f"{round(pad * 0.8, 1)},0,3,{int(width * 0.025)},{int(width * 0.025)},{int(height * 0.03)},1\n"
+        f"Style: Tag,{font},{int(size * 0.55)},&H00402010,&H00402010,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,"
+        f"{round(pad * 0.7, 1)},0,7,{int(width * 0.025)},{int(width * 0.025)},{int(height * 0.035)},1\n"
+    )
+    header = (
+        "[Script Info]\nScriptType: v4.00+\n"
+        f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
+        f"[V4+ Styles]\n{style}\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    max_chars = 30 if vertical else 46
+    events = [
+        f"Dialogue: 0,{_ts_ass(c.start)},{_ts_ass(c.end)},Default,,0,0,0,,{wrap_two_lines(_ass_text(c.text), max_chars)}"
+        for c in lines
+    ]
+    if badge and total:
+        events.append(f"Dialogue: 1,{_ts_ass(0)},{_ts_ass(total)},Badge,,0,0,0,,{_ass_text(badge)}")
+    for t in tags or []:
+        events.append(f"Dialogue: 1,{_ts_ass(t.start)},{_ts_ass(t.end)},Tag,,0,0,0,,{_ass_text(t.text)}")
+    return header + "\n".join(events) + "\n"
+
+
 def ass_classic(all_cues: list[Cue], width: int, height: int, font: str = "Arial") -> str:
     """Klasik alt satır: en fazla iki satır, yarı saydam kutu üstünde."""
     short = min(width, height)

@@ -22,6 +22,7 @@ const EMPTY: Form = {
   subtitle_style: null,
   general_prompt: "",
   scene_mode: "karma",
+  english_level: "A2",
   output_dir: "",
   character_ids: [],
 };
@@ -200,6 +201,11 @@ export default function WorkflowForm({ home = false }: { home?: boolean }) {
             <Field label="İçerik türü" error={bad("content_type")}>
               <Select value={form.content_type} options={options.content_types} onChange={(v) => set("content_type", v)} error={bad("content_type")} />
             </Field>
+            {form.content_type === "ingilizce" && (
+              <Field label="İngilizce seviyesi" error={bad("english_level")} hint="Cümle uzunluğu, kelimeler ve konuşma hızı buna göre ayarlanır.">
+                <Select value={form.english_level} options={options.english_levels} onChange={(v) => set("english_level", v ?? "A2")} />
+              </Field>
+            )}
             <Field label="Altyazı stili" error={bad("subtitle_style")}>
               <Select value={form.subtitle_style} options={options.subtitle_styles} onChange={(v) => set("subtitle_style", v)} error={bad("subtitle_style")} />
             </Field>

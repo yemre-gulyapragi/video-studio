@@ -11,6 +11,7 @@ export type Options = {
   narrator_modes: Option[];
   subtitle_styles: Option[];
   scene_modes: Option[];
+  english_levels: Option[];
   story_modes: Option[];
   video_statuses: Option[];
   production_stages: Option[];
@@ -51,6 +52,7 @@ export type Workflow = {
   subtitle_style: string | null;
   general_prompt: string;
   scene_mode: string;
+  english_level: string;
   output_dir: string;
   character_ids: number[];
   character_names: string[];
@@ -94,7 +96,7 @@ export type Candidate = {
 
 export type EngineStatus = {
   installed: boolean;
-  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean; ltxv: boolean; wan: boolean };
+  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean; ltxv: boolean; wan: boolean; flux: boolean };
   running: boolean;
   started_here: boolean;
   ipadapter_node: boolean | null;
@@ -132,6 +134,10 @@ export type Scene = SceneFields & {
   /** "": konuşan karakter yok · bekliyor · tamam · atlandi (yüz bulunamadı) */
   lip_status: "" | "bekliyor" | "tamam" | "atlandi";
   lip_note: string;
+  /** Çekim çekim modu: 0 değilse bu sıradaki sahnenin görselini başka kadrajla kullanır. */
+  image_from: number;
+  shot: "" | "genis" | "orta" | "yakin";
+  tag: string;
 };
 
 export type Video = {

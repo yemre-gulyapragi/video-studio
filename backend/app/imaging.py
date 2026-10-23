@@ -48,8 +48,17 @@ SIZES = {
     "4:5": (896, 1152, 896, 1152),
     "1:1": (1024, 1024, 1024, 1024),
 }
+# FLUX Kontext ~1 MP'de en iyi; çıktı ortadan kırpılır. Yakın plan bu görselden kırpıldığı için çıktı büyük tutulur.
+FLUX_SIZES = {
+    "9:16": (768, 1344, 756, 1344),
+    "16:9": (1344, 768, 1344, 756),
+    "4:5": (896, 1120, 896, 1120),
+    "1:1": (1024, 1024, 1024, 1024),
+}
 CANDIDATE_SIZE = (896, 1152)
+IMAGE_MODELS = {"flux": "FLUX.1 Kontext (karakter tutarlı, kaliteli)", "sdxl": "SDXL + IP-Adapter (hızlı)"}
 ACTIVE_VIDEO_STATUSES = ("gorsel_uretiliyor", "storyboard_onayi")
+PROMPT_BATCH = 60  # uzun videoda görsel istemleri bu kadar sahnelik gruplarla yazılır
 
 PROMPT_SYSTEM = """You write image prompts for SDXL (Stable Diffusion XL). Output English only.
 - characters[].tag: compact appearance tag translated from the Turkish description: age, gender or species, hair, clothing, colors, distinctive features. 8-20 words. No names, no art-style words.
@@ -76,9 +85,39 @@ def compose(style: str, scene_prompt: str, tags: list[str], setting: str = "") -
     return ", ".join(p.strip().rstrip(",") for p in parts if p and p.strip())
 
 
-def scene_prompt(style: str, action: str, setting: str, tags: list[tuple[int, str]]) -> tuple[str, str]:
+def current_image_model() -> str:
+    """Ayardaki görsel modeli; FLUX kurulu değilse SDXL."""
+    with Session(engine) as session:
+        model = read_all(session)["image_model"]
+    if model == "flux" and not comfy_process.model_status()["flux"]:
+        return "sdxl"
+    return model if model in IMAGE_MODELS else "sdxl"
+
+
+def flux_prompt(style: str, action: str, setting: str, tags: list[str]) -> str:
+    """FLUX Kontext doğal dil ister. Karakterler referans görsellerle aynı sırada (soldan sağa) anılır."""
+    parts = [f"{style}, cinematic composition, rich detailed background."]
+    if setting:
+        parts.append(f"Setting: {setting}.")
+    if tags:
+        order = " from left to right" if len(tags) > 1 else ""
+        who = "; ".join(f"{tag} (reference image {i + 1})" for i, tag in enumerate(tags))
+        parts.append(
+            f"Characters{order}: {who}. Keep each character's face, hair, clothes and colors exactly as in their "
+            "reference image, but place them naturally in this new scene, not on the reference background."
+        )
+    parts.append(f"Action: {action}.")
+    parts.append("No text, no captions, no watermark.")
+    return " ".join(parts)
+
+
+def scene_prompt(style: str, action: str, setting: str, tags: list[tuple[int, str]], model: str = "sdxl") -> tuple[str, str]:
     """(image_prompt, image_regions). Tek karakterde etiket istemde; birden çok karakterde her etiket
     kendi şeridine gider, ortak istem yalnızca sayıyı ve aksiyonu söyler."""
+    if model == "flux":
+        # Bölge (şerit) yok; listede yalnızca soldan sağa karakterler durur (referans sırası, yakın plan odağı).
+        regions = json.dumps([{"character_id": cid} for cid, _ in tags]) if tags else ""
+        return flux_prompt(style, action, setting, [t for _, t in tags]), regions
     if len(tags) < 2:
         return compose(style, action, [t for _, t in tags], setting), ""
     regions = [{"character_id": cid, "prompt": compose(style, "full body", [tag])} for cid, tag in tags]
@@ -103,13 +142,40 @@ def character_tags(session: Session, characters: list[Character], fresh: dict[st
     return tags
 
 
+def own_image(scene: Scene) -> bool:
+    """Görseli kendisi üretilen sahne (çekim çekim modunda bazı çekimler başka sahnenin görselini kullanır)."""
+    return not scene.image_from
+
+
 def build_scene_prompts(video_id: int) -> None:
-    """Sahnelerin İngilizce görsel istemlerini tek Gemini çağrısıyla yazar."""
+    """Kendi görseli olan sahnelerin İngilizce görsel istemlerini yazar (uzun videoda gruplar halinde);
+    görseli paylaşan sahneler kaynağın istemini alır."""
+    with Session(engine) as session:
+        ids = [
+            s.id
+            for s in session.exec(select(Scene).where(Scene.video_id == video_id).order_by(Scene.order))
+            if own_image(s) and not s.image_prompt
+        ]
+    for i in range(0, len(ids), PROMPT_BATCH):
+        _build_prompts(video_id, ids[i : i + PROMPT_BATCH])
+    with Session(engine) as session:
+        scenes = session.exec(select(Scene).where(Scene.video_id == video_id)).all()
+        by_order = {s.order: s for s in scenes}
+        for s in scenes:
+            src = by_order.get(s.image_from)
+            if src and not s.image_prompt:
+                s.image_prompt, s.image_regions, s.ref_character_id = src.image_prompt, src.image_regions, src.ref_character_id
+                s.image_prompt = s.image_prompt or src.description
+                session.add(s)
+        session.commit()
+
+
+def _build_prompts(video_id: int, scene_ids: list[int]) -> None:
     with Session(engine) as session:
         video = session.get(Video, video_id)
         wf = session.get(Workflow, video.workflow_id)
         chars = workflow_characters(session, wf.id)
-        scenes = session.exec(select(Scene).where(Scene.video_id == video.id).order_by(Scene.order)).all()
+        scenes = [session.get(Scene, i) for i in scene_ids]
         names = {c.id: c.name for c in chars}
         key, models = _gemini(session)
         aspect = options.PLATFORMS.get(wf.platform or "", {}).get("aspect", "9:16")
@@ -171,11 +237,13 @@ def build_scene_prompts(video_id: int) -> None:
         tags = character_tags(session, chars, fresh)
         has_ref = {c.id for c in chars if session.exec(select(CharacterImage).where(CharacterImage.character_id == c.id)).first()}
         style = style_text(wf.style, wf.custom_style)
-        scenes = session.exec(select(Scene).where(Scene.video_id == video.id).order_by(Scene.order)).all()
+        scenes = [session.get(Scene, i) for i in scene_ids]
+        model = current_image_model()
         for scene, item in zip(scenes, data.get("scenes", [])):
             present = [by_name[n] for n in dict.fromkeys(item.get("characters", [])) if n in by_name]
             scene.image_prompt, scene.image_regions = scene_prompt(
-                style, item.get("action", ""), item.get("setting", ""), [(c.id, tags[c.id]) for c in present if c.id in tags]
+                style, item.get("action", ""), item.get("setting", ""), [(c.id, tags[c.id]) for c in present if c.id in tags],
+                model,
             )
             scene.ref_character_id = next((c.id for c in present if c.id in has_ref), None)
             session.add(scene)
@@ -320,6 +388,17 @@ def generate_candidate(candidate_id: int) -> None:
         session.commit()
 
 
+def flux_job(session: Session, scene: Scene, prompt: str, aspect: str) -> comfy.ImageJob:
+    width, height, out_width, out_height = FLUX_SIZES.get(aspect, FLUX_SIZES["9:16"])
+    regions = json.loads(scene.image_regions) if scene.image_regions else []
+    ids = [r.get("character_id") for r in regions] or [scene.ref_character_id]
+    refs = [ref for ref in (_reference(session, cid) for cid in ids) if ref]
+    return comfy.ImageJob(
+        prompt, "", width, height, scene.image_seed, model="flux", references=refs,
+        out_width=out_width, out_height=out_height,
+    )
+
+
 def generate_scene(scene_id: int) -> None:
     with Session(engine) as session:
         scene = session.get(Scene, scene_id)
@@ -334,14 +413,16 @@ def generate_scene(scene_id: int) -> None:
         session.commit()
         _, fast, weight = _settings()
         prompt = scene.image_prompt or compose(style_text(wf.style, wf.custom_style), scene.description, [])
-        regions = [
+        flux = current_image_model() == "flux"
+        regions = [] if flux else [
             comfy.Region(r["prompt"], _reference(session, r.get("character_id")))
             for r in (json.loads(scene.image_regions) if scene.image_regions else [])
+            if r.get("prompt")  # FLUX için yazılmış listede şerit istemi yok
         ]
         # LoRA'lı karakterde benzerliği LoRA taşır; IP-Adapter kullanılmaz. LoRA bütün kareyi etkilediği için
         # çok karakterli sahnede kullanılmaz.
-        lora = None if regions else character_lora(session, scene.ref_character_id)
-        job = comfy.ImageJob(
+        lora = None if regions or flux else character_lora(session, scene.ref_character_id)
+        job = flux_job(session, scene, prompt, aspect) if flux else comfy.ImageJob(
             with_trigger(prompt, lora[1]) if lora else prompt,
             SCENE_NEGATIVE,
             width,
@@ -378,8 +459,26 @@ def generate_scene(scene_id: int) -> None:
         else:
             scene.image_status, scene.image_error = "hata", error
         session.add(scene)
+        share_image(session, scene, data)
         finish_if_done(session, video)
         session.commit()
+
+
+def share_image(session: Session, source: Scene, data: bytes | None) -> None:
+    """Kaynak sahnenin görselini onu kullanan sahnelere kopyalar (her sahnenin kendi dosyası olur;
+    biri yeniden üretilince diğerininki silinmez). Kaynak hata verdiyse onlar da hata olur."""
+    for s in session.exec(
+        select(Scene).where(Scene.video_id == source.video_id, Scene.image_from == source.order, Scene.id != source.id)
+    ):
+        if data:
+            delete_file(s.image_path)
+            s.image_path = save_bytes(data, f"videos/{source.video_id}/scenes", f"sahne_{s.order}_{source.image_seed}")
+            s.image_status, s.image_error = "hazir", ""
+        elif source.image_status == "hata":
+            s.image_status, s.image_error = "hata", f"Görselini aldığı sahne {source.order} üretilemedi"
+        else:
+            s.image_status = source.image_status
+        session.add(s)
 
 
 def finish_if_done(session: Session, video: Video) -> None:
@@ -414,7 +513,7 @@ def next_job(session: Session) -> tuple[str, int] | None:
     need_prompts = session.exec(
         select(Video)
         .join(Scene, Scene.video_id == Video.id)
-        .where(Video.status == "gorsel_uretiliyor", Scene.image_prompt == "")
+        .where(Video.status == "gorsel_uretiliyor", Scene.image_prompt == "", Scene.image_from == 0)
         .order_by(Video.updated_at)
     ).first()
     if need_prompts:
@@ -422,7 +521,7 @@ def next_job(session: Session) -> tuple[str, int] | None:
     scene = session.exec(
         select(Scene)
         .join(Video, Video.id == Scene.video_id)
-        .where(Scene.image_status == "bekliyor", Video.status.in_(ACTIVE_VIDEO_STATUSES))
+        .where(Scene.image_status == "bekliyor", Scene.image_from == 0, Video.status.in_(ACTIVE_VIDEO_STATUSES))
         .order_by(Video.updated_at, Scene.order)
     ).first()
     if scene:

@@ -95,6 +95,7 @@ function EngineCard() {
             <Check ok={engine.models.ipadapter} label="IP-Adapter" />
             <Check ok={engine.models.ltxv} label="LTX-Video" />
             <Check ok={engine.models.wan} label="Wan 2.2" />
+            <Check ok={engine.models.flux} label="FLUX Kontext" />
             <Check ok={engine.running} label={engine.running ? "çalışıyor" : "kapalı (ilk işte açılır)"} />
             {engine.running && <Check ok={engine.ipadapter_node} label="IP-Adapter düğümü" />}
           </div>
@@ -171,6 +172,22 @@ export default function ApiSettingsPage() {
               <Field label="ComfyUI adresi" hint="Yerel görsel ve video motoru. Uygulama gerektiğinde kendisi açar.">
                 <input className="input" value={s.values.comfyui_url ?? ""} onChange={(e) => s.set("comfyui_url", e.target.value)} />
               </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="Görsel modeli" hint="FLUX: karakterler referans görsele çok benzer, görsel başı ~1 dk. SDXL: hızlı, karakterler karışabilir.">
+                  <select className="input" value={s.values.image_model ?? "flux"} onChange={(e) => s.set("image_model", e.target.value)}>
+                    <option value="flux">FLUX.1 Kontext (kaliteli)</option>
+                    <option value="sdxl">SDXL + IP-Adapter (hızlı)</option>
+                  </select>
+                </Field>
+                <Field label="Kanal rengi" hint="Kutu altyazı, seviye rozeti ve kapak görselinde kullanılır.">
+                  <input
+                    className="input h-10 p-1"
+                    type="color"
+                    value={s.values.brand_color || "#2F5FD0"}
+                    onChange={(e) => s.set("brand_color", e.target.value)}
+                  />
+                </Field>
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="Görsel kalitesi" hint="Hızlı: 8 adım, laptopta görsel başı ~10-20 sn. Kaliteli: 28 adım, ~1 dk.">
                   <select className="input" value={s.values.image_quality ?? "hizli"} onChange={(e) => s.set("image_quality", e.target.value)}>

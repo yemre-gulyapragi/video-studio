@@ -53,6 +53,14 @@ def fake_gemini(monkeypatch):
                 "track": schema["properties"]["track"]["enum"][-1], "reason": "tempo uyuyor",
                 "publish": {"title": "Paylaşan ayı", "description": "Kısa masal.", "hashtags": ["masal", "#çocuk"]},
             }, "fake-model"
+        if "parts" in schema["properties"]:
+            n = schema["properties"]["parts"]["minItems"]
+            return {
+                "title": "Long Title", "summary": "Uzun özet", "theme": "mutfak",
+                "parts": [{"summary": f"bölüm {i}", "setting": "mutfak"} for i in range(n)],
+            }, "fake-model"
+        if "teaser" in schema["properties"]:
+            return {"teaser": [40, 41, 42], "after_tag": "earlier that day..."}, "fake-model"
         scene = schema["properties"]["scenes"]
         if "prompt" in scene["items"]["properties"]:
             return {"scenes": [{"prompt": f"motion {i}"} for i in range(scene["minItems"])]}, "fake-model"
@@ -76,6 +84,8 @@ def fake_gemini(monkeypatch):
                 "emotion": "neşe",
                 "camera": "yakın plan",
                 "kind": kinds[i % len(kinds)],
+                **({"image": "yeni" if i % 2 == 0 else "onceki", "shot": ["genis", "orta", "yakin"][i % 3]}
+                   if "image" in scene["items"]["properties"] else {}),
             }
             for i in range(scene["minItems"])
         ]
@@ -139,10 +149,11 @@ def fake_media(monkeypatch):
     """FFmpeg'i taklit eder; gerçek FFmpeg testi ayrıca var. compose çağrılarını saklar."""
     state = {"clips": [], "finals": []}
 
-    def render_still(image, out, seconds, motion, width, height):
+    def render_still(image, out, seconds, motion, width, height, framing=None):
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"clip")
         state["clips"].append((out.name, seconds, motion, width, height))
+        state.setdefault("framings", []).append(framing)
 
     def compose(job, work):
         state["finals"].append(job)
@@ -151,6 +162,7 @@ def fake_media(monkeypatch):
     monkeypatch.setattr(media, "render_still", render_still)
     monkeypatch.setattr(media, "compose", compose)
     monkeypatch.setattr(media, "cover", lambda image, out, w, h: out.write_bytes(b"jpg"))
+    monkeypatch.setattr(media, "thumbnail", lambda image, out, *a, **k: (state.setdefault("thumbs", []).append(a), out.write_bytes(b"jpg")))
     return state
 
 
@@ -213,15 +225,15 @@ def write_stories() -> None:
         pass
 
 
-def make_images() -> None:
-    for _ in range(50):
+def make_images(ticks: int = 50) -> None:
+    for _ in range(ticks):
         if not imaging.tick():
             return
     raise AssertionError("görsel kuyruğu bitmedi")
 
 
-def produce(video_id: int) -> dict:
-    for _ in range(60):
+def produce(video_id: int, ticks: int = 60) -> dict:
+    for _ in range(ticks):
         worker.tick()
         v = client.get(f"/api/videos/{video_id}").json()
         if v["status"] not in ("kuyrukta", "uretiliyor"):
@@ -1556,3 +1568,99 @@ def test_power_status_has_battery_fields():
     data = client.get("/api/power").json()
     assert {"on_battery", "percent", "hold", "shutdown_pending", "sleep_blocked", "laptop_active"} <= set(data)
     
+
+def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
+    tmp_path: Path, fake_gemini, fake_comfy, fake_media
+):
+    """Çekim çekim modu, 5 dk: 60 çekim iki bölümde yazılır, başa 3 çekimlik kanca eklenir; görseli paylaşan
+    çekimler ayrıca çizilmez, kaynağın görseli kopyalanır; üretimde dudak yok, kutu altyazı ve rozet var."""
+    character = make_character("Grace")
+    wf = complete_workflow(
+        character["id"], str(tmp_path), duration_sec=300, scene_mode="cekim", content_type="ingilizce",
+        english_level="A2", subtitle_style="kutu", platform="youtube",
+    )
+    assert wf["missing"] == []
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Pudding", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "hikaye_onayi" and v["title"] == "Long Title"
+    scenes = v["scenes"]
+    assert len(scenes) == 63 and all(s["kind"] == "kamera" for s in scenes)
+    assert sum("Şimdi yazılacak" in c["prompt"] for c in fake_gemini) == 2
+    assert "A2" in next(c for c in fake_gemini if "parts" in c["schema"]["properties"])["prompt"]
+    # Kanca: 40-42. çekimler (başa eklenince 43-45. sıra) görsellerini kaynaktan alır.
+    assert [s["tag"] for s in scenes[:3]] == ["LATER IN THIS EPISODE..."] * 3
+    assert scenes[3]["tag"] == "EARLIER THAT DAY..." and scenes[3]["image_from"] == 0
+    by_order = {s["order"]: s for s in scenes}
+    for t in scenes[:3]:
+        assert t["image_from"] and by_order[t["image_from"]]["image_from"] == 0
+    assert scenes[4]["image_from"] == scenes[3]["order"]  # "onceki": önceki çekimin görseli
+
+    client.post(f"/api/videos/{vid}/approve-story")
+    make_images(200)
+    v = client.get(f"/api/videos/{vid}").json()
+    own = [s for s in v["scenes"] if not s["image_from"]]
+    assert v["status"] == "storyboard_onayi", v["error"]
+    assert len(fake_comfy["renders"]) == len(own) < len(v["scenes"])
+    assert all(s["image_status"] == "hazir" and (UPLOAD_DIR / s["image_path"]).is_file() for s in v["scenes"])
+
+    client.post(f"/api/videos/{vid}/approve-storyboard")
+    client.post(f"/api/videos/{vid}/music", files={"file": ("m.wav", WAV, "audio/wav")})
+    client.post(f"/api/videos/{vid}/start")
+    v = produce(vid, 200)
+    assert v["status"] == "tamamlandi", v["error"]
+    assert all(s["lip_status"] == "" for s in v["scenes"])
+    framings = fake_media["framings"]
+    assert any(f.base > 1 for f in framings) and any(f.base == 1 for f in framings)
+    final = fake_media["finals"][-1]
+    ass = final.ass.read_text(encoding="utf-8")
+    assert "A2 LEVEL" in ass and "LATER IN THIS EPISODE..." in ass and "Style: Tag" in ass
+    assert sum(final.cuts) >= len(final.cuts) - 2  # aynı mekânda hep düz kesme
+
+
+def test_regenerating_a_shared_shot_gives_it_its_own_image(tmp_path: Path, fake_gemini, fake_comfy):
+    character = make_character("Ethan")
+    wf = complete_workflow(character["id"], str(tmp_path), duration_sec=60, scene_mode="cekim")
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Park", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    client.post(f"/api/videos/{vid}/approve-story")
+    make_images(100)
+    v = client.get(f"/api/videos/{vid}").json()
+    shared = next(s for s in v["scenes"] if s["image_from"])
+    client.post(f"/api/videos/{vid}/scenes/{shared['id']}/regenerate", json={})
+    make_images(20)
+    v = client.get(f"/api/videos/{vid}").json()
+    again = next(s for s in v["scenes"] if s["id"] == shared["id"])
+    assert again["image_from"] == 0 and again["image_status"] == "hazir" and again["image_prompt"]
+
+
+def test_flux_workflow_chains_one_reference_per_character():
+    job = comfy.ImageJob("p", "", 1344, 768, 5, model="flux", references=[Path("a.png"), Path("b.png")],
+                         out_width=1344, out_height=756)
+    flow = comfy.build_flux_workflow(job, ["a.png", "b.png"])
+    assert flow["ref1"]["inputs"]["conditioning"] == ["ref0", 0]
+    assert flow["multi"]["inputs"]["reference_latents_method"] == "index"
+    assert flow["sample"]["inputs"]["steps"] == 8 and flow["fit"]["inputs"]["height"] == 756
+    for node in flow.values():
+        for value in node["inputs"].values():
+            if isinstance(value, list):
+                assert value[0] in flow
+    single = comfy.build_flux_workflow(comfy.ImageJob("p", "", 768, 1344, 5, model="flux"), ["a.png"])
+    assert "multi" not in single and single["guidance"]["inputs"]["conditioning"] == ["ref0", 0]
+    text, regions = imaging.scene_prompt("3d", "they wave", "kitchen", [(1, "a boy"), (2, "a girl")], "flux")
+    assert "reference image 2" in text and json.loads(regions) == [{"character_id": 1}, {"character_id": 2}]
+
+
+def test_box_subtitles_chunks_and_framing():
+    from app import subtitles as st
+
+    words = [st.Word("Hello", 0.2, 0.5), st.Word("there!", 0.6, 1.0)]
+    ass = st.ass_box([st.Cue(0.2, 1.5, words)], 1920, 1080, "#112233", "A2 LEVEL",
+                     [st.Overlay(0, 2, "LATER IN THIS EPISODE...")], 10)
+    assert "&H00332211" in ass and "Hello there!" in ass and ",Badge,,0,0,0,,A2 LEVEL" in ass
+    assert st.ass_color("bozuk").startswith("&H00")
+    assert media.chunk_bounds(70, [False] + [i % 5 != 0 for i in range(1, 70)]) == [0, 29, 59, 70]
+    assert media.chunk_bounds(10, [False] * 10) == [0, 10]
+    assert media.framing_for("yakin", 0.8).base > media.framing_for("orta", 0.8).base > 1
+    assert media.framing_for("genis", 0.8) == media.WIDE
+    assert media.scene_cuts(["", ""], hard=True) == [False, True]

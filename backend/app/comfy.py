@@ -24,6 +24,19 @@ WAN_FILES = {
     f"text_encoders/{WAN_TEXT_ENCODER}": 6735906897,
     f"vae/{WAN_VAE}": 1409400960,
 }
+# Sahne görseli: FLUX.1 Kontext dev (GGUF Q4_K_S) + Turbo-Alpha 8 adım. Karakteri referans görselinden korur;
+# birden çok karakterde her birinin görseli ayrı referans olarak verilir. Lisans ticari olmayan kullanım.
+FLUX_MODEL = "flux1-kontext-dev-Q4_K_S.gguf"
+FLUX_CLIP_L = "clip_l.safetensors"
+FLUX_VAE = "ae.safetensors"
+FLUX_TURBO_LORA = "flux1_turbo_alpha.safetensors"
+FLUX_FILES = {
+    f"diffusion_models/{FLUX_MODEL}": 6797337888,
+    f"text_encoders/{FLUX_CLIP_L}": 246144152,
+    f"vae/{FLUX_VAE}": 335304388,
+    f"loras/{FLUX_TURBO_LORA}": 694082424,
+}
+FLUX_GUIDANCE = 2.5
 CLIENT_ID = f"videostudio-{uuid.uuid4().hex[:8]}"
 
 
@@ -63,6 +76,11 @@ class ImageJob:
     lora_strength: float = 0.8
     # Soldan sağa karakter şeritleri. Doluysa reference kullanılmaz; her şeridin kendi referansı olur.
     regions: list[Region] = field(default_factory=list)
+    model: str = "sdxl"  # sdxl | flux
+    # FLUX: karakter referansları (soldan sağa) ve referansın küçültüleceği boy (megapiksel; küçüğü hızlı).
+    references: list[Path] = field(default_factory=list)
+    ref_megapixels: float = 0.5
+    steps: int = 8
 
 
 def _request(method: str, url: str, **kwargs) -> httpx.Response:
@@ -221,8 +239,53 @@ def _execution_error(entry: dict) -> str:
     return "bilinmeyen hata"
 
 
+def build_flux_workflow(job: ImageJob, ref_names: list[str]) -> dict:
+    """FLUX.1 Kontext: istem + her karakterin referans görseli (ReferenceLatent zinciri)."""
+    wf: dict = {
+        "unet": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": FLUX_MODEL}},
+        "turbo": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["unet", 0], "lora_name": FLUX_TURBO_LORA, "strength_model": 1.0}},
+        "te": {"class_type": "DualCLIPLoader", "inputs": {
+            "clip_name1": FLUX_CLIP_L, "clip_name2": LTX_TEXT_ENCODER, "type": "flux", "device": "default"}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": FLUX_VAE}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": job.prompt, "clip": ["te", 0]}},
+    }
+    cond = ["pos", 0]
+    for i, name in enumerate(ref_names):
+        wf[f"ref{i}_img"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        wf[f"ref{i}_sc"] = {"class_type": "ImageScaleToTotalPixels", "inputs": {
+            "image": [f"ref{i}_img", 0], "upscale_method": "lanczos", "megapixels": job.ref_megapixels, "resolution_steps": 16}}
+        wf[f"ref{i}_lat"] = {"class_type": "VAEEncode", "inputs": {"pixels": [f"ref{i}_sc", 0], "vae": ["vae", 0]}}
+        wf[f"ref{i}"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": cond, "latent": [f"ref{i}_lat", 0]}}
+        cond = [f"ref{i}", 0]
+    if len(ref_names) > 1:
+        # Her referansa ayrı konum: karakterler tek bir kolaj gibi değil, ayrı kişiler olarak okunur.
+        wf["multi"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {
+            "conditioning": cond, "reference_latents_method": "index"}}
+        cond = ["multi", 0]
+    wf.update({
+        "guidance": {"class_type": "FluxGuidance", "inputs": {"conditioning": cond, "guidance": FLUX_GUIDANCE}},
+        "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["pos", 0]}},
+        "latent": {"class_type": "EmptySD3LatentImage", "inputs": {"width": job.width, "height": job.height, "batch_size": 1}},
+        "sample": {"class_type": "KSampler", "inputs": {
+            "model": ["turbo", 0], "seed": job.seed, "steps": job.steps, "cfg": 1.0, "sampler_name": "euler",
+            "scheduler": "simple", "positive": ["guidance", 0], "negative": ["neg", 0], "latent_image": ["latent", 0],
+            "denoise": 1.0}},
+        "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["vae", 0]}},
+    })
+    image = ["decode", 0]
+    if job.out_width and job.out_height and (job.out_width, job.out_height) != (job.width, job.height):
+        wf["fit"] = {"class_type": "ImageScale", "inputs": {
+            "image": image, "upscale_method": "lanczos", "width": job.out_width, "height": job.out_height, "crop": "center"}}
+        image = ["fit", 0]
+    wf["save"] = {"class_type": "PreviewImage", "inputs": {"images": image}}
+    return wf
+
+
 def generate(base: str, job: ImageJob, use_ipadapter: bool, timeout: float = 600) -> bytes:
     """Görseli üretir ve PNG baytlarını döndürür."""
+    if job.model == "flux":
+        names = [upload_image(base, r) for r in job.references]
+        return run(base, build_flux_workflow(job, names), "flux", timeout)[0]
     reference_name = upload_image(base, job.reference) if (job.reference and use_ipadapter and not job.regions) else None
     region_refs = [upload_image(base, r.reference) if (r.reference and use_ipadapter) else None for r in job.regions]
     return run(base, build_workflow(job, reference_name, region_refs), "sdxl", timeout)[0]

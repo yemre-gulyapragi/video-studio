@@ -47,6 +47,9 @@ def workflow_missing(session: Session, wf: Workflow) -> list[dict]:
     if wf.style == "ozel":
         need("custom_style", "Özel tarz tarifi", bool(wf.custom_style.strip()))
     need("content_type", "İçerik türü", wf.content_type in options.CONTENT_TYPES)
+    if wf.content_type == "ingilizce":
+        need("english_level", "İngilizce seviyesi", wf.english_level in options.ENGLISH_LEVELS)
+        need("language", "Dil: yavaş İngilizce için İngilizce", wf.language == "en")
     need("narrator_mode", "Anlatıcı seçimi", wf.narrator_mode in options.NARRATOR_MODES)
     if wf.narrator_mode == "ayri":
         need("narrator_voice_path", "Anlatıcı ses örneği", bool(wf.narrator_voice_path))
@@ -102,6 +105,34 @@ LTX_FIXED_SECONDS = 30
 WAN_SECONDS_PER_VIDEO_SECOND = 230
 WAN_FIXED_SECONDS = 120
 LIPS_SECONDS = {"musetalk": (30, 25), "mouth": (5, 11)}  # (yükleme, konuşan sahne başına)
+# Çekim çekim modu (23 Ekim ölçümü): 5 sn'lik kamera klibi 1080p ~1 sn; 70 klip 720p birleştirme 86 sn
+# (iki kodlama: parçalar + altyazılı son geçiş). Kısa yavaş İngilizce replik Chatterbox'ta ~7 sn.
+SHOT_SECONDS_PER_LINE = 7
+SHOT_SECONDS_PER_CLIP = 1.5
+SHOT_MERGE_SECONDS_PER_VIDEO_SECOND = 1.1
+SHOT_OWN_IMAGE_SHARE = 0.55  # çekimlerin yaklaşık yarısı önceki görseli başka kadrajla kullanır
+IMAGE_SECONDS = {"flux": 70, "sdxl": 20}  # görsel başına (laptop)
+
+
+def image_minutes(wf: Workflow, scenes: list[Scene] | None = None, image_model: str = "sdxl") -> int:
+    """Storyboard görselleri (üretimden önce, Onay 2'ye kadar). Sahneler biliniyorsa yalnızca bekleyenler."""
+    if not wf.duration_sec:
+        return 0
+    if scenes is not None:
+        todo = sum(1 for s in scenes if not s.image_from and s.image_status != "hazir")
+    else:
+        shot = wf.scene_mode == "cekim"
+        count = math.ceil(wf.duration_sec / (options.SECONDS_PER_SHOT if shot else options.SECONDS_PER_SCENE))
+        todo = math.ceil(count * SHOT_OWN_IMAGE_SHARE) if shot else count
+    return math.ceil(todo * IMAGE_SECONDS.get(image_model, IMAGE_SECONDS["sdxl"]) / 60)
+
+
+def shot_estimate_minutes(wf: Workflow, scenes: list[Scene] | None) -> int:
+    count = len(scenes) if scenes else math.ceil(wf.duration_sec / options.SECONDS_PER_SHOT)
+    lines = sum(bool(s.line.strip()) for s in scenes) if scenes else count
+    seconds = FIXED_SECONDS + lines * SHOT_SECONDS_PER_LINE + count * SHOT_SECONDS_PER_CLIP
+    seconds += wf.duration_sec * SHOT_MERGE_SECONDS_PER_VIDEO_SECOND
+    return math.ceil(seconds / 60)
 
 
 def estimate_minutes(wf: Workflow, scenes: list[Scene] | None = None, video_model: str | None = None) -> int:
@@ -109,6 +140,8 @@ def estimate_minutes(wf: Workflow, scenes: list[Scene] | None = None, video_mode
     video_model verilmezse ayarlardaki video modeli kullanılır."""
     if not wf.duration_sec:
         return 0
+    if wf.scene_mode == "cekim":
+        return shot_estimate_minutes(wf, scenes)
     if video_model is None:
         from app.video_gen import current_model  # video_gen bu modülü içe aktarıyor
 

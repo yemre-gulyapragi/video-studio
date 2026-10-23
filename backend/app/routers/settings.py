@@ -14,11 +14,13 @@ DEFAULTS = {
     "gemini_model": "gemini-flash-latest",
     "gemini_fallback_model": "gemini-flash-lite-latest",
     "comfyui_url": "http://127.0.0.1:8188",
+    "image_model": "flux",  # flux (FLUX.1 Kontext, karakter tutarlı) | sdxl (SDXL + IP-Adapter, hızlı)
     "image_quality": "hizli",  # hizli (SDXL-Lightning 8 adım) | kaliteli (28 adım)
     "ipadapter_weight": "0.5",
     "video_model": "wan",  # wan (Wan 2.2 5B, kaliteli, yavaş) | ltx (LTX-Video 2B, hızlı)
     "voice_exaggeration": "0.5",  # Chatterbox duygu yoğunluğu; sahne duygusuna göre ±0.15 oynar
-    "music_volume": "0.25",  # konuşma yokken müziğin seviyesi; konuşmada ayrıca kısılır
+    "music_volume": "0.25",
+    "brand_color": "#2F5FD0",  # kanal rengi: kutu altyazı, rozet, kapak  # konuşma yokken müziğin seviyesi; konuşmada ayrıca kısılır
     "runpod_api_key": "",
     "runpod_endpoint_id": "",
     "runpod_hourly_usd": "0.69",  # tahmin ve fatura; RunPod fiyatı değişince buradan güncellenir

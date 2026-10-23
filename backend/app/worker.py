@@ -33,6 +33,7 @@ STAGE_WEIGHTS = {"ses": 0.15, "altyazi": 0.05, "klip": 0.55, "dudak": 0.15, "bir
 AI_NOTICE = {"tr": "Bu video yapay zeka ile üretilmiştir.", "en": "This video was made with AI."}
 STRONG = ("heyecan", "korku", "öfke", "kızgın", "şaşkın", "coşku", "panik", "sevinç", "neşe", "çığlık")
 CALM = ("sakin", "hüzün", "üzgün", "huzur", "yorgun", "düşünceli", "fısıl", "uykulu")
+SLOW_CFG = 0.3
 
 
 class Stopped(Exception):
@@ -127,13 +128,41 @@ def spoken(scenes: list[Scene]) -> list[Scene]:
     return [s for s in scenes if s.line.strip()]
 
 
+def shot_mode(wf: Workflow) -> bool:
+    return wf.scene_mode == "cekim"
+
+
+def needs_lips(wf: Workflow, s: Scene) -> bool:
+    # Çekim çekim modunda (öğrenme kanalı tarzı) ağız hareketi yok; uzun videoda saatler sürerdi.
+    return lips.needed(s) and not shot_mode(wf)
+
+
+def focus_x(scene: Scene) -> float:
+    """Konuşan karakterin karedeki yatay yeri (0-1). Karakterler soldan sağa sahne şeritlerinde dizili."""
+    try:
+        ids = [r.get("character_id") for r in json.loads(scene.image_regions)] if scene.image_regions else []
+    except (ValueError, AttributeError):
+        ids = []
+    if len(ids) > 1 and scene.speaker_character_id in ids:
+        return (ids.index(scene.speaker_character_id) + 0.5) / len(ids)
+    return 0.5
+
+
+def framing(wf: Workflow, scene: Scene) -> media.Framing:
+    if not shot_mode(wf):
+        return media.WIDE
+    # Görseli başka sahneden alan çekim aynı kareyi tekrar göstermesin: kadraj verilmemişse orta plan.
+    shot = scene.shot or ("orta" if scene.image_from else "genis")
+    return media.framing_for(shot, focus_x(scene))
+
+
 def has_audio(s: Scene) -> bool:
     return bool(s.audio_duration) and upload_path(s.audio_path) is not None
 
 
 def update_progress(v: Video, scenes: list[Scene], stage: str) -> None:
     lines = spoken(scenes)
-    talking = [s for s in scenes if lips.needed(s)]
+    talking = [s for s in scenes if s.lip_status]
     done = {
         "ses": sum(has_audio(s) for s in lines) / len(lines) if lines else 1.0,
         "altyazi": sum(bool(s.words_json) for s in lines) / len(lines) if lines else 1.0,
@@ -215,6 +244,8 @@ class Job:
             if has_audio(s):
                 continue
             exaggeration, cfg = expressiveness(s.emotion, base)
+            if wf.content_type == "ingilizce":
+                cfg = min(cfg, SLOW_CFG)  # Chatterbox'ta düşük cfg daha yavaş ve tane tane konuşturur
             ref = voice_for(session, wf, s)
             items.append({
                 "id": s.id,
@@ -298,7 +329,8 @@ class Job:
         out = folder / f"sahne_{scene.order:02d}.mp4"
         kind, prompt, seed = scene.kind, scene.video_prompt, scene.image_seed or scene.id
         motion = media.pick_motion(scene.camera, scene.order)
-        scene_id, talking = scene.id, lips.needed(scene)
+        frame = framing(wf, scene)
+        scene_id, talking = scene.id, needs_lips(wf, scene)
         aspect = platform(wf)["aspect"]
         session.close()
         if kind == "video":
@@ -307,7 +339,7 @@ class Job:
             except comfy.ComfyStopped:
                 raise Stopped()
         else:
-            media.render_still(image, out, slot.clip, motion, width, height)
+            media.render_still(image, out, slot.clip, motion, width, height, frame)
         self.save_scene(
             scene_id, "klip",
             clip_path=out.relative_to(UPLOAD_DIR).as_posix(), clip_duration=slot.clip, status="tamamlandi",
@@ -367,7 +399,7 @@ class Job:
         slots = scene_slots(wf, scenes)
         total = round(slots[-1].start + slots[-1].length, 3)
 
-        voice_parts, srt_cues, burn_cues = [], [], []
+        voice_parts, srt_cues, burn_cues, line_cues = [], [], [], []
         vertical = height > width
         for s, slot in zip(scenes, slots):
             if not s.line.strip():
@@ -378,6 +410,8 @@ class Job:
             scene_end = slot.start + slot.length
             srt_cues += subtitles.cues(words, 7, 32 if vertical else 42, scene_end)
             burn_cues += subtitles.cues(words, 3, 16 if vertical else 24, scene_end)
+            if words:
+                line_cues.append(subtitles.Cue(words[0].start, min(words[-1].end + 0.5, scene_end), words))
         media.build_voice_track(voice_parts, total, work / "ses_izi.wav", work)
 
         srt_text = subtitles.srt(srt_cues)
@@ -388,6 +422,13 @@ class Job:
         elif wf.subtitle_style == "klasik":
             ass = work / "altyazi.ass"
             ass.write_text(subtitles.ass_classic(srt_cues, width, height), encoding="utf-8")
+        elif wf.subtitle_style == "kutu":
+            ass = work / "altyazi.ass"
+            tags = [subtitles.Overlay(sl.start, sl.start + sl.length, s.tag) for s, sl in zip(scenes, slots) if s.tag]
+            badge = f"{wf.english_level} LEVEL" if wf.content_type == "ingilizce" else ""
+            ass.write_text(
+                subtitles.ass_box(line_cues, width, height, settings["brand_color"], badge, tags, total), encoding="utf-8"
+            )
 
         music_path = upload_path(v.music_path)
         if not music_path:
@@ -403,11 +444,11 @@ class Job:
                 music_volume=_float(settings["music_volume"], 0.25),
                 ass=ass,
                 out=final,
-                cuts=media.scene_cuts([s.setting for s in scenes]),
+                cuts=media.scene_cuts([s.setting for s in scenes], hard=shot_mode(wf)),
             ),
             work,
         )
-        media.cover(upload_path(scenes[0].image_path) or UPLOAD_DIR / scenes[0].image_path, work / "kapak.jpg", width, height)
+        self.make_cover(v, wf, scenes, work, width, height, settings)
         folder = self.deliver(v, wf, scenes, work, srt_text)
 
         with Session(engine) as session:
@@ -421,6 +462,21 @@ class Job:
             update_progress(v, scenes, "birlestirme")
             session.add(v)
             session.commit()
+
+    def make_cover(self, v: Video, wf: Workflow, scenes: list[Scene], work: Path, width: int, height: int,
+                   settings: dict) -> None:
+        """Öğrenme kanalında yazılı kanal kapağı (kancadaki heyecanlı an); diğerlerinde ilk sahne görseli."""
+        if wf.content_type == "ingilizce":
+            teaser = next((s for s in scenes if s.tag == "LATER IN THIS EPISODE..."), None)
+            image = upload_path(teaser.image_path) if teaser else None
+            image = image or upload_path(scenes[0].image_path)
+            # YouTube kapağı her zaman yatay 1280x720; dikey videoda da aynı boyda.
+            media.thumbnail(
+                image, work / "kapak.jpg", 1280, 720, "SLOW ENGLISH", v.thumbnail_text or (v.title or v.topic).upper()[:40],
+                f"{wf.english_level} LEVEL", settings["brand_color"], work,
+            )
+            return
+        media.cover(upload_path(scenes[0].image_path) or UPLOAD_DIR / scenes[0].image_path, work / "kapak.jpg", width, height)
 
     def deliver(self, v: Video, wf: Workflow, scenes: list[Scene], work: Path, srt_text: str) -> Path:
         """Çıktı klasörü: final.mp4, kapak, senaryo, başlık/açıklama, altyazı, sahneler ve sesler."""

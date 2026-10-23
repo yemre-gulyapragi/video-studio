@@ -25,7 +25,9 @@ SYSTEM = """Sen kısa videolar için müzik danışmanısın. Videonun hikayesin
 - changes: müziğin karakterinin değiştiği anlar (saniye ve kısa Türkçe not). Değişim yoksa boş liste.
 - track: kütüphaneden en uygun parçanın id'si. Kütüphane boşsa veya hiçbiri uymuyorsa "0".
 - reason: parçayı neden seçtiğin, bir cümle Türkçe.
-- publish: video dilinde paylaşım metni. title en fazla 70 karakter; description 1-3 cümle; hashtags 5-10 adet, # olmadan."""
+- publish: video dilinde paylaşım metni. title en fazla 70 karakter; description 1-3 cümle; hashtags 5-10 adet, # olmadan.
+- publish.learn: öğrenme videosuysa izleyicinin bu videoda öğreneceği 6-10 madde (kelime grupları, kalıplar, konuşma becerileri), video dilinde, her biri kısa; değilse boş liste.
+- publish.thumbnail: kapak görselinde büyük yazacak en fazla 5 kelimelik çarpıcı ifade, video dilinde, büyük harfle (ör. "MAYA'S BIRTHDAY GOES WRONG!")."""
 
 MOOD_HINTS = {
     "neseli": ("neşe", "sevin", "mutlu", "coşku", "eğlen"),
@@ -99,8 +101,11 @@ def _schema(track_ids: list[str]) -> dict:
             "reason": text,
             "publish": {
                 "type": "object",
-                "properties": {"title": text, "description": text, "hashtags": {"type": "array", "items": text}},
-                "required": ["title", "description", "hashtags"],
+                "properties": {
+                    "title": text, "description": text, "hashtags": {"type": "array", "items": text},
+                    "learn": {"type": "array", "items": text}, "thumbnail": text,
+                },
+                "required": ["title", "description", "hashtags", "learn", "thumbnail"],
             },
         },
         "required": ["mood", "tempo", "genre", "brief", "changes", "track", "reason", "publish"],
@@ -108,6 +113,7 @@ def _schema(track_ids: list[str]) -> dict:
 
 
 def _request(video: Video, wf: Workflow, scenes: list[Scene], tracks: list[MusicTrack]) -> str:
+    seconds = options.SECONDS_PER_SHOT if wf.scene_mode == "cekim" else options.SECONDS_PER_SCENE
     payload = {
         "title": video.title or video.topic,
         "summary": video.story_summary,
@@ -118,7 +124,7 @@ def _request(video: Video, wf: Workflow, scenes: list[Scene], tracks: list[Music
         "moods": options.MUSIC_MOODS,
         "tempos": options.MUSIC_TEMPOS,
         "scenes": [
-            {"n": s.order, "at_sec": round((s.order - 1) * options.SECONDS_PER_SCENE), "setting": s.setting,
+            {"n": s.order, "at_sec": round((s.order - 1) * seconds), "setting": s.setting,
              "emotion": s.emotion, "line": s.line}
             for s in scenes
         ],
@@ -135,7 +141,9 @@ def publish_text(video: Video, data: dict | None) -> str:
     if not data:
         return f"{video.title or video.topic}\n\n{video.story_summary}\n"
     tags = " ".join(f"#{h.strip().lstrip('#').replace(' ', '')}" for h in data.get("hashtags", []) if h.strip())
-    return f"{data.get('title', '').strip()}\n\n{data.get('description', '').strip()}\n\n{tags}\n"
+    learn = [str(x).strip() for x in data.get("learn") or [] if str(x).strip()]
+    learn_block = ("\n\n📚 What you can learn in this video:\n" + "\n".join(f"✅ {x}" for x in learn)) if learn else ""
+    return f"{data.get('title', '').strip()}\n\n{data.get('description', '').strip()}{learn_block}\n\n{tags}\n"
 
 
 def format_brief(data: dict) -> str:
@@ -184,6 +192,7 @@ def write_brief(video_id: int) -> None:
         )
         video.music_suggested_id = chosen.id if chosen else None
         video.publish_text = publish_text(video, info.get("publish"))
+        video.thumbnail_text = str((info.get("publish") or {}).get("thumbnail", "")).strip().upper()[:60]
         video.updated_at = now()
         session.add(video)
         session.commit()

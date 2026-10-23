@@ -3,6 +3,8 @@ import os
 import shutil
 import tempfile
 
+import pytest
+
 os.environ["VS_DATA_DIR"] = tempfile.mkdtemp(prefix="vs-test-")
 os.environ["VS_FRONTEND_DIR"] = os.path.join(os.environ["VS_DATA_DIR"], "yok")
 
@@ -13,3 +15,11 @@ def _cleanup() -> None:
 
     engine.dispose()
     shutil.rmtree(os.environ["VS_DATA_DIR"], ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _sdxl_images(monkeypatch):
+    """Testler SDXL görsel yolunu kullanır; diskte FLUX kurulu olsa bile (FLUX testleri modeli açıkça verir)."""
+    from app import imaging
+
+    monkeypatch.setattr(imaging, "current_image_model", lambda: "sdxl")
