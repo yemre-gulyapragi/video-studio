@@ -14,7 +14,7 @@ import re
 
 from sqlmodel import Session, select
 
-from app import gemini, music, options
+from app import gemini, music, options, scenario
 from app.db import engine
 from app.files import delete_file
 from app.models import Character, Scene, Video, Workflow, now
@@ -326,6 +326,19 @@ def limit_video_scenes(scenes: list[dict], speakers: dict[str, int | None]) -> N
             scenes[i]["kind"] = "kamera"
 
 
+def animated_shots(scenes: list[dict], speakers: dict[str, int | None]) -> set[int]:
+    """Çekim çekim modunda hareketli (video) üretilecek çekimler: en çok yarısı (açılış kancası hariç).
+    Önce hem konuşan hem hareketi yazılı olanlar, sonra konuşanlar, sonra yalnızca hareketi olanlar."""
+    body = [i for i, s in enumerate(scenes) if "teaser_of" not in s]
+
+    def rank(i: int) -> tuple[bool, bool, int]:
+        s = scenes[i]
+        talking = bool(speakers.get(str(s.get("speaker", ""))) and str(s.get("line", "")).strip())
+        return (not talking, not str(s.get("motion", "")).strip(), i)
+
+    return set(sorted(body, key=rank)[: math.ceil(len(body) / 2)])
+
+
 def image_sources(scenes: list[dict]) -> list[int]:
     """Her çekimin görselini aldığı sahne sırası (0: kendi görseli). "onceki" çekim en yakın kendi görselli
     çekimi kullanır; aynı görsel en çok 3 çekim sürer. "teaser_of" (açılış özeti) gösterdiği çekimin görselini alır."""
@@ -370,6 +383,7 @@ def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[di
     session.flush()
     mapping = speaker_options(session, wf)
     valid_ids = {cid for cid in mapping.values() if cid}
+    animated = animated_shots(scenes, mapping) if shot_mode(wf) and by_name else set()
     if not shot_mode(wf):
         image_from = [0] * len(scenes)
     elif by_name:
@@ -385,6 +399,8 @@ def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[di
             speaker_id = speaker_id if speaker_id in valid_ids else None
             silent = False
         kind = {"tam": "video", "cekim": "kamera"}.get(wf.scene_mode, raw.get("kind"))
+        if shot_mode(wf):
+            kind = ("video" if i in animated else "kamera") if by_name else raw.get("kind")
         session.add(
             Scene(
                 video_id=video.id,
@@ -399,6 +415,7 @@ def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[di
                 image_from=image_from[i],
                 shot=raw.get("shot") if raw.get("shot") in ("genis", "orta", "yakin") else "",
                 tag=str(raw.get("tag", "")).strip()[:60],
+                motion=str(raw.get("motion", "")).strip(),
             )
         )
     session.flush()
@@ -516,6 +533,11 @@ def add_teaser(key: str, models: list[str], scenes: list[dict]) -> list[dict]:
         log.warning("Açılış kancası seçilemedi: %s", exc)
         return scenes
     valid = sorted({n for n in data.get("teaser", []) if isinstance(n, int) and len(scenes) // 3 < n <= len(scenes)})
+    return apply_teaser(scenes, valid, str(data.get("after_tag", "")))
+
+
+def apply_teaser(scenes: list[dict], valid: list[int], after_tag: str = "") -> list[dict]:
+    """valid: kancada gösterilecek çekim numaraları (1'den, artan). Boşsa hikaye kancasız kalır."""
     if not valid:
         return scenes
     # Gemini aynı çekimi tekrar verirse kanca yine 3 çekim olsun: seçilen ilk anın devamı eklenir.
@@ -529,7 +551,7 @@ def add_teaser(key: str, models: list[str], scenes: list[dict]) -> list[dict]:
     # teaser_of: kanca başa eklendikten sonra gösterilen çekimin listedeki yeri (0'dan).
     teaser = [{**scenes[n - 1], "kind": "kamera", "teaser_of": len(picks) + n - 1, "tag": TEASER_TAG} for n in picks]
     body = [dict(s) for s in scenes]
-    body[0]["tag"] = str(data.get("after_tag", "")).strip().upper()[:40] or "EARLIER THAT DAY..."
+    body[0]["tag"] = after_tag.strip().upper()[:40] or "EARLIER THAT DAY..."
     body[0]["image"] = "yeni"
     return teaser + body
 
@@ -543,16 +565,22 @@ def write_story(video_id: int) -> None:
         settings = read_all(session)
         key = settings["gemini_api_key"]
         models = [settings["gemini_model"], settings["gemini_fallback_model"]]
-        offline = video.story_mode == "manuel" and not key
+        imported = video.story_mode == "senaryo"
+        offline = imported or (video.story_mode == "manuel" and not key)
         long = not offline and scene_count(wf) > SINGLE_CALL_LIMIT
-        if offline:
+        error = ""
+        if imported:
+            try:
+                data, model = import_scenario(session, wf, video), "hazır senaryo"
+            except scenario.ScenarioError as exc:
+                error = str(exc)
+        elif offline:
             data, model = naive_split(session, wf, video), "basit bölme"
         elif long:
             plan = build_long_plan(session, wf, video)
         else:
             system, prompt, schema = build_request(session, wf, video)
 
-    error = ""
     if not offline:
         try:
             if long:
@@ -583,11 +611,21 @@ def write_story(video_id: int) -> None:
             video.story_summary = str(data.get("summary", "")).strip()
             video.story_model = model
             video.script = render_script(session, video)
+            if imported:
+                video.publish_text = data.get("publish", "")
             video.status = "hikaye_onayi"
             video.error = ""
         video.updated_at = now()
         session.add(video)
         session.commit()
+
+
+def import_scenario(session: Session, wf: Workflow, video: Video) -> dict:
+    """Yapıştırılan senaryoyu sahnelere çevirir; önerilen kanca varsa (çekim çekim modunda) başa eklenir."""
+    data = scenario.parse(video.manual_story, speaker_options(session, wf))
+    if shot_mode(wf) and len(data["teaser"]) >= TEASER_SHOTS:
+        data["scenes"] = apply_teaser(data["scenes"], data["teaser"][:TEASER_SHOTS])
+    return data
 
 
 def tick() -> bool:

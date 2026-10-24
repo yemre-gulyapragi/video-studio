@@ -25,6 +25,7 @@ const EMPTY_SCENE: SceneFields = {
   image_from: 0,
   shot: "",
   tag: "",
+  motion: "",
 };
 
 const toDraft = (video: Video): Draft => ({
@@ -42,6 +43,7 @@ const toDraft = (video: Video): Draft => ({
     image_from: s.image_from,
     shot: s.shot,
     tag: s.tag,
+    motion: s.motion,
   })),
 });
 
@@ -60,7 +62,13 @@ function Writing({ video }: { video: Video }) {
     <div className="flex items-start gap-3 text-sm text-slate-300">
       <span className="mt-1 h-3 w-3 shrink-0 animate-pulse rounded-full bg-indigo-400" />
       <div>
-        <p>{video.story_mode === "manuel" ? "Hikayen sahnelere bölünüyor..." : "Gemini hikayeyi yazıyor..."}</p>
+        <p>
+          {video.story_mode === "senaryo"
+            ? "Senaryo içe aktarılıyor..."
+            : video.story_mode === "manuel"
+              ? "Hikayen sahnelere bölünüyor..."
+              : "Gemini hikayeyi yazıyor..."}
+        </p>
         {video.story_note && <p className="mt-1 text-slate-400">Not: {video.story_note}</p>}
         <p className="mt-1 text-xs text-slate-500">
           Genelde 10-60 saniye sürer. Gemini yoğunsa birkaç kez bekleyip tekrar dener. Sırada başka konular varsa onlar tek
@@ -122,6 +130,7 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
   const characters = (wf?.character_ids ?? []).map((id, i) => ({ id, name: wf?.character_names[i] ?? "" }));
   const unassigned = wf?.narrator_mode === "ayri" ? "Anlatıcı" : "Anlatıcı yok";
   const videoCount = draft.scenes.filter((s) => s.kind === "video").length;
+  const imported = video.story_mode === "senaryo";
 
   const update = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -155,7 +164,7 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
       <p className="text-xs text-slate-500">
         {draft.scenes.length} sahne · yaklaşık {draft.scenes.length * seconds} sn (hedef {wf?.duration_sec ?? "?"} sn)
         {shotMode
-          ? ` · ${draft.scenes.filter((s) => !s.image_from).length} yeni görsel`
+          ? ` · ${draft.scenes.filter((s) => !s.image_from).length} yeni görsel · ${videoCount} hareketli çekim`
           : ` · ${videoCount} video, ${draft.scenes.length - videoCount} kamera hareketi`}
         {video.story_model && ` · yazan: ${video.story_model}`}
       </p>
@@ -173,7 +182,7 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
                 <select
                   className="input w-auto! py-1! text-xs"
                   value={s.kind}
-                  disabled={fullVideo || shotMode}
+                  disabled={fullVideo}
                   title={fullVideo ? "Tam video modunda her sahne gerçek klip" : undefined}
                   onChange={(e) => updateScene(i, { kind: e.target.value as SceneFields["kind"] })}
                 >
@@ -236,6 +245,12 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
                 <input className="input text-sm" placeholder="Duygu" value={s.emotion} onChange={(e) => updateScene(i, { emotion: e.target.value })} />
                 <input className="input text-sm" placeholder="Kamera" value={s.camera} onChange={(e) => updateScene(i, { camera: e.target.value })} />
               </div>
+              <input
+                className="input text-sm"
+                placeholder='Hareket (İngilizce, ör. "waves and smiles")'
+                value={s.motion}
+                onChange={(e) => updateScene(i, { motion: e.target.value })}
+              />
             </div>
           );
         })}
@@ -260,7 +275,7 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
           variant="ghost"
           onClick={() => act(saveThen(() => api.post(`/api/videos/${video.id}/rewrite`, { note: "" })))}
         >
-          Baştan yeniden yazdır
+          {imported ? "Senaryoyu baştan yükle" : "Baştan yeniden yazdır"}
         </Button>
         <Button
           className="ml-auto"
@@ -270,22 +285,24 @@ function Editor({ video, wf, act }: { video: Video; wf: Workflow | null; act: Ac
         </Button>
       </div>
 
-      <div className="flex gap-2">
-        <input
-          className="input"
-          placeholder='Not ekleyip yeniden yazdır: ör. "sonu daha komik olsun", "3. sahnede Mia şaşırsın"'
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <Button
-          variant="ghost"
-          className="shrink-0"
-          disabled={!note.trim()}
-          onClick={() => act(saveThen(() => api.post(`/api/videos/${video.id}/rewrite`, { note })))}
-        >
-          Notla yeniden yazdır
-        </Button>
-      </div>
+      {!imported && (
+        <div className="flex gap-2">
+          <input
+            className="input"
+            placeholder='Not ekleyip yeniden yazdır: ör. "sonu daha komik olsun", "3. sahnede Mia şaşırsın"'
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <Button
+            variant="ghost"
+            className="shrink-0"
+            disabled={!note.trim()}
+            onClick={() => act(saveThen(() => api.post(`/api/videos/${video.id}/rewrite`, { note })))}
+          >
+            Notla yeniden yazdır
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

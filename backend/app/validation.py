@@ -104,6 +104,11 @@ LTX_FIXED_SECONDS = 30
 # Wan 2.2 5B GGUF Q8, 1280x704, RTX 4050 6 GB ölçümü (20 Ekim): 5 sn'lik klip (121 kare, 20 adım) 20 dk 20 sn.
 WAN_SECONDS_PER_VIDEO_SECOND = 230
 WAN_FIXED_SECONDS = 120
+# Hızlı animasyon (FastWan LoRA, 4 adım), 24 Ekim ölçümü: 5 sn'lik klip 296-311 sn (VAE çözme dahil).
+WAN_FAST_SECONDS_PER_VIDEO_SECOND = 62
+# Çekim çekim modunda hareketli çekim başına (~5 sn klip) ve bir kerelik model yükleme.
+VIDEO_SECONDS_PER_SHOT = {"wan_hizli": 310, "wan": 1220, "ltx": 60}
+VIDEO_FIXED_SECONDS = {"wan_hizli": 60, "wan": 120, "ltx": 30}
 LIPS_SECONDS = {"musetalk": (30, 25), "mouth": (5, 11)}  # (yükleme, konuşan sahne başına)
 # Çekim çekim modu (23 Ekim ölçümü): 5 sn'lik kamera klibi 1080p ~1 sn; 70 klip 720p birleştirme 86 sn
 # (iki kodlama: parçalar + altyazılı son geçiş). Kısa yavaş İngilizce replik Chatterbox'ta ~7 sn.
@@ -127,11 +132,18 @@ def image_minutes(wf: Workflow, scenes: list[Scene] | None = None, image_model: 
     return math.ceil(todo * IMAGE_SECONDS.get(image_model, IMAGE_SECONDS["sdxl"]) / 60)
 
 
-def shot_estimate_minutes(wf: Workflow, scenes: list[Scene] | None) -> int:
+def shot_estimate_minutes(wf: Workflow, scenes: list[Scene] | None, video_model: str | None = None) -> int:
     count = len(scenes) if scenes else math.ceil(wf.duration_sec / options.SECONDS_PER_SHOT)
     lines = sum(bool(s.line.strip()) for s in scenes) if scenes else count
+    videos = sum(s.kind == "video" for s in scenes) if scenes else math.ceil(count / 2)
     seconds = FIXED_SECONDS + lines * SHOT_SECONDS_PER_LINE + count * SHOT_SECONDS_PER_CLIP
     seconds += wf.duration_sec * SHOT_MERGE_SECONDS_PER_VIDEO_SECOND
+    if videos:
+        if video_model is None:
+            from app.video_gen import current_model  # video_gen bu modülü içe aktarıyor
+
+            video_model = current_model()
+        seconds += VIDEO_FIXED_SECONDS.get(video_model, 0) + videos * VIDEO_SECONDS_PER_SHOT.get(video_model, 0)
     return math.ceil(seconds / 60)
 
 
@@ -141,12 +153,14 @@ def estimate_minutes(wf: Workflow, scenes: list[Scene] | None = None, video_mode
     if not wf.duration_sec:
         return 0
     if wf.scene_mode == "cekim":
-        return shot_estimate_minutes(wf, scenes)
+        return shot_estimate_minutes(wf, scenes, video_model)
     if video_model is None:
         from app.video_gen import current_model  # video_gen bu modülü içe aktarıyor
 
         video_model = current_model()
-    if video_model == "wan":
+    if video_model == "wan_hizli":
+        fixed, per_second = WAN_FIXED_SECONDS, WAN_FAST_SECONDS_PER_VIDEO_SECOND
+    elif video_model == "wan":
         fixed, per_second = WAN_FIXED_SECONDS, WAN_SECONDS_PER_VIDEO_SECOND
     else:
         fixed, per_second = LTX_FIXED_SECONDS, LTX_SECONDS_PER_VIDEO_SECOND

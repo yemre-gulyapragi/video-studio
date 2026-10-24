@@ -134,6 +134,9 @@ def shot_mode(wf: Workflow) -> bool:
 
 def needs_lips(wf: Workflow, s: Scene) -> bool:
     # Çekim çekim modunda (öğrenme kanalı tarzı) ağız hareketi yok; uzun videoda saatler sürerdi.
+    # Hızlı animasyonda konuşmayı Wan çiziyor; MuseTalk çizgi yüzü bozuyor.
+    if s.kind == "video" and video_gen.current_model() == "wan_hizli":
+        return False
     return lips.needed(s) and not shot_mode(wf)
 
 
@@ -334,6 +337,10 @@ class Job:
         aspect = platform(wf)["aspect"]
         session.close()
         if kind == "video":
+            if frame != media.WIDE:  # çekim çekim: klip yakın/orta kadrajdan başlar
+                start = folder / f"sahne_{scene.order:02d}_kadraj.png"
+                media.crop_framing(image, start, frame, width, height)
+                image = start
             try:
                 video_gen.make_clip(image, prompt, seed, slot.clip, aspect, out, (width, height), folder, self.stopped)
             except comfy.ComfyStopped:

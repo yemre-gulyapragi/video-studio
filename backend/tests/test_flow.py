@@ -162,6 +162,10 @@ def fake_media(monkeypatch):
     monkeypatch.setattr(media, "render_still", render_still)
     monkeypatch.setattr(media, "compose", compose)
     monkeypatch.setattr(media, "cover", lambda image, out, w, h: out.write_bytes(b"jpg"))
+    monkeypatch.setattr(
+        media, "crop_framing",
+        lambda image, out, framing, w, h: (state.setdefault("crops", []).append(framing), out.write_bytes(b"png")),
+    )
     monkeypatch.setattr(media, "thumbnail", lambda image, out, *a, **k: (state.setdefault("thumbs", []).append(a), out.write_bytes(b"jpg")))
     return state
 
@@ -180,7 +184,7 @@ def fake_ltx(monkeypatch):
         state["clips"].append((prompt, seed, seconds, aspect, out.name, out_size))
 
     monkeypatch.setattr(video_gen, "make_clip", make_clip)
-    monkeypatch.setattr(comfy_process, "model_status", lambda: {**real_status(), "ltxv": not state["missing"], "wan": not state["missing"]})
+    monkeypatch.setattr(comfy_process, "model_status", lambda: {**real_status(), "ltxv": not state["missing"], "wan": not state["missing"], "wan_hizli": not state["missing"]})
     return state
 
 
@@ -299,7 +303,8 @@ def test_character_without_voice_does_not_count():
     assert c["missing"] == ["ses"]
 
 
-def test_full_flow(tmp_path: Path, fake_gemini, fake_comfy, fake_voice, fake_media, fake_ltx, fake_lips):
+def test_full_flow(tmp_path: Path, monkeypatch, fake_gemini, fake_comfy, fake_voice, fake_media, fake_ltx, fake_lips):
+    monkeypatch.setattr(video_gen, "current_model", lambda: "wan")  # MuseTalk yolu (hızlı animasyonda dudak yok)
     character = make_character()
     assert character["missing"] == []
     wf = complete_workflow(character["id"], str(tmp_path))
@@ -617,7 +622,8 @@ def test_voice_error_marks_video_and_resume_retries(tmp_path: Path, fake_gemini,
     assert produce(vid)["status"] == "tamamlandi"
 
 
-def test_video_scenes_lip_sync_and_missing_ltx(tmp_path: Path, fake_gemini, fake_ltx, fake_lips, fake_media):
+def test_video_scenes_lip_sync_and_missing_ltx(tmp_path: Path, monkeypatch, fake_gemini, fake_ltx, fake_lips, fake_media):
+    monkeypatch.setattr(video_gen, "current_model", lambda: "wan")
     character = make_character("Deniz")
     wf = complete_workflow(character["id"], str(tmp_path), style="gercekci", scene_mode="tam", duration_sec=30)
     vid = ready_video(wf["id"], "Fener")
@@ -698,7 +704,7 @@ def test_ltx_segment_with_fake_text_is_rerendered(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr(video_gen, "render_segment", render)
     monkeypatch.setattr(video_gen, "has_fake_text", lambda path: path.read_bytes() != b"seed 1007")
-    monkeypatch.setattr(media, "fit_clip", lambda segments, out, *a: out.write_bytes(segments[0].read_bytes()))
+    monkeypatch.setattr(media, "fit_clip", lambda segments, out, *a, **k: out.write_bytes(segments[0].read_bytes()))
     out = tmp_path / "sahne_01.mp4"
     REAL_MAKE_CLIP(tmp_path / "img.png", "p", 7, 3.0, "16:9", out, (1920, 1080), tmp_path)
     assert seeds == [7, 1007] and out.read_bytes() == b"seed 1007"
@@ -1585,7 +1591,9 @@ def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
     v = client.get(f"/api/videos/{vid}").json()
     assert v["status"] == "hikaye_onayi" and v["title"] == "Long Title"
     scenes = v["scenes"]
-    assert len(scenes) == 63 and all(s["kind"] == "kamera" for s in scenes)
+    # Kanca hariç çekimlerin yarısı hareketli (önce konuşanlar); kanca kamera hareketi.
+    assert len(scenes) == 63 and all(s["kind"] == "kamera" for s in scenes[:3])
+    assert sum(s["kind"] == "video" for s in scenes) == 30
     assert sum("Şimdi yazılacak" in c["prompt"] for c in fake_gemini) == 4
     assert "A2" in next(c for c in fake_gemini if "parts" in c["schema"]["properties"])["prompt"]
     # Kanca: 40-42. çekimler (başa eklenince 43-45. sıra) görsellerini kaynaktan alır.
@@ -1714,3 +1722,91 @@ def test_gemini_skips_model_whose_daily_quota_is_gone(monkeypatch):
     assert calls[2:] == ["lite"]  # sonraki isteklerde doğrudan yedek
     with pytest.raises(gemini.GeminiError, match="kotası doldu"):
         gemini.generate_json("k", ["flash-x"], "s", "p", {})
+
+
+def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):
+    from sqlmodel import Session
+
+    from app.models import Video
+
+    monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: pytest.fail("hazır senaryoda Gemini çağrılmamalı"))
+    emma, ellie = make_character("Emma"), make_character("Ellie")
+    wf = complete_workflow(
+        emma["id"], str(tmp_path), duration_sec=60, scene_mode="cekim", content_type="ingilizce",
+        narrator_mode="yok", character_ids=[emma["id"], ellie["id"]],
+    )
+    shots = [
+        {"n": n, "setting": "park, morning", "speaker": "Emma" if n % 2 else "Ellie", "line": f"Line {n}.",
+         "description": "They talk.", "motion": "waves" if n != 3 else "", "emotion": "happy",
+         "image": "new" if n in (1, 4) else "same", "shot": ["wide", "medium", "close"][n % 3]}
+        for n in range(1, 7)
+    ]
+    shots[5].update(speaker="none", line="Woof!")
+    script = {
+        "title": "A Day in the Park", "summary": "Parkta bir gün.", "teaser": [4, 5, 6],
+        "vocabulary": [{"word": "bench", "meaning_tr": "bank", "example": "Sit on the bench."}],
+        "youtube": {"title": "Learn English | A Day in the Park", "description": "A slow story.", "tags": ["slow english"]},
+        "shots": shots,
+    }
+    post = lambda text: client.post(  # noqa: E731
+        "/api/videos", json={"workflow_id": wf["id"], "topic": "", "story_mode": "senaryo", "manual_story": text}
+    )
+    assert post("{ bozuk").status_code == 400
+    bad = json.loads(json.dumps(script))
+    bad["shots"][1]["speaker"] = "Bob"
+    assert "Bob" in post(json.dumps(bad)).json()["detail"]
+
+    vid = post("İşte senaryo:\n```json\n" + json.dumps(script) + "\n```").json()["id"]
+    write_stories()
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "hikaye_onayi" and v["story_model"] == "hazır senaryo"
+    assert v["topic"] == v["title"] == "A Day in the Park"
+    scenes = v["scenes"]
+    assert len(scenes) == 9 and scenes[0]["tag"] == "LATER IN THIS EPISODE..." and scenes[3]["tag"] == "EARLIER THAT DAY..."
+    body = scenes[3:]
+    assert [s["shot"] for s in body] == ["orta", "yakin", "genis", "orta", "yakin", "genis"]
+    assert [s["image_from"] for s in body] == [0, 4, 4, 0, 7, 7]
+    assert body[0]["motion"] == "waves" and body[2]["motion"] == ""
+    assert body[5]["speaker_character_id"] is None and body[5]["line"] == ""
+    assert body[0]["speaker_character_id"] == emma["id"] and body[1]["speaker_character_id"] == ellie["id"]
+    with Session(engine) as session:
+        publish = session.get(Video, vid).publish_text
+    assert publish.startswith("Learn English | A Day in the Park") and "✅ bench – Sit on the bench." in publish
+
+
+def test_fast_animation_plan_workflow_and_real_ffmpeg_crop_stretch(tmp_path: Path):
+    # 5.65 sn'lik çekim tek parçada (121 kare) üretilir, sonra yavaşlatılır; çok uzunu yine parçalanır.
+    assert video_gen.frames_for(5.65, "wan_hizli") == [121]
+    assert video_gen.frames_for(3.0, "wan_hizli") == [73]
+    assert len(video_gen.frames_for(9.0, "wan_hizli")) == 2
+    wf = video_gen.build_wan_workflow("p", "x.png", 1280, 704, 121, 1, fast=True)
+    assert wf["lora"]["inputs"]["lora_name"] == comfy.WAN_FAST_LORA and wf["shift"]["inputs"]["model"] == ["lora", 0]
+    assert wf["sample"]["inputs"]["steps"] == video_gen.WAN_FAST_STEPS and wf["sample"]["inputs"]["cfg"] == 1.0
+    assert "lora" not in video_gen.build_wan_workflow("p", "x.png", 1280, 704, 121, 1)
+    assert "talks the whole time" in video_gen.prompt_system("wan_hizli")
+    assert "gently closed mouth" in video_gen.prompt_system("wan")
+
+    image = tmp_path / "g.png"
+    media.run(["-f", "lavfi", "-i", "testsrc=size=1280x720", "-frames:v", "1", str(image)])
+    start = tmp_path / "k.png"
+    media.crop_framing(image, start, media.framing_for("yakin", 0.3), 640, 352)
+    assert start.stat().st_size > 0
+    seg = tmp_path / "s.mp4"
+    media.run(["-f", "lavfi", "-i", "testsrc=size=640x352:rate=24", "-frames:v", "49", "-pix_fmt", "yuv420p", str(seg)])
+    out = tmp_path / "o.mp4"
+    media.fit_clip([seg], out, 2.6, 640, 352, stretch=1.3)
+    decoded = subprocess.run([media.tool(), "-i", str(out), "-f", "null", "-"], capture_output=True, text=True).stderr
+    frames = int(decoded.rsplit("frame=", 1)[1].split()[0])
+    assert abs(frames - round(2.6 * media.FPS)) <= 1
+
+
+def test_shot_mode_animates_half_preferring_talking_and_motion():
+    speakers = {"Emma": 1, "Yok": None}
+    shots = [
+        {"speaker": "Yok", "line": "", "motion": "runs"},
+        {"speaker": "Emma", "line": "Hi.", "motion": ""},
+        {"speaker": "Emma", "line": "Hello.", "motion": "waves"},
+        {"speaker": "Yok", "line": "", "motion": ""},
+        {"speaker": "Emma", "line": "Bye.", "motion": "", "teaser_of": 9},
+    ]
+    assert story.animated_shots(shots, speakers) == {1, 2}

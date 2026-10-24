@@ -95,6 +95,7 @@ function EngineCard() {
             <Check ok={engine.models.ipadapter} label="IP-Adapter" />
             <Check ok={engine.models.ltxv} label="LTX-Video" />
             <Check ok={engine.models.wan} label="Wan 2.2" />
+            <Check ok={engine.models.wan_hizli} label="Wan hızlı animasyon" />
             <Check ok={engine.models.flux} label="FLUX Kontext" />
             <Check ok={engine.running} label={engine.running ? "çalışıyor" : "kapalı (ilk işte açılır)"} />
             {engine.running && <Check ok={engine.ipadapter_node} label="IP-Adapter düğümü" />}
@@ -195,9 +196,10 @@ export default function ApiSettingsPage() {
                     <option value="kaliteli">Kaliteli (SDXL 28 adım)</option>
                   </select>
                 </Field>
-                <Field label="Video modeli" hint="Wan 2.2: hareket çok daha iyi, sahne başına dakikalar sürer. LTX: hızlı ama kısıtlı hareket.">
-                  <select className="input" value={s.values.video_model ?? "wan"} onChange={(e) => s.set("video_model", e.target.value)}>
-                    <option value="wan">Wan 2.2 5B (kaliteli, yavaş)</option>
+                <Field label="Video modeli" hint="Hızlı animasyon: karakter konuşur, el kol hareketi yapar; 5 sn'lik çekim ~5 dk. Wan kaliteli: ~20 dk. LTX: hızlı ama kısıtlı hareket.">
+                  <select className="input" value={s.values.video_model ?? "wan_hizli"} onChange={(e) => s.set("video_model", e.target.value)}>
+                    <option value="wan_hizli">Wan 2.2 5B hızlı animasyon (önerilen)</option>
+                    <option value="wan">Wan 2.2 5B (kaliteli, çok yavaş)</option>
                     <option value="ltx">LTX-Video 2B (hızlı)</option>
                   </select>
                 </Field>

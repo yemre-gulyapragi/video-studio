@@ -191,7 +191,8 @@ def write_brief(video_id: int) -> None:
             {k: info.get(k) for k in ("mood", "tempo", "genre", "changes")}, ensure_ascii=False
         )
         video.music_suggested_id = chosen.id if chosen else None
-        video.publish_text = publish_text(video, info.get("publish"))
+        if not (video.story_mode == "senaryo" and video.publish_text):  # hazır senaryonun YouTube metni korunur
+            video.publish_text = publish_text(video, info.get("publish"))
         video.thumbnail_text = str((info.get("publish") or {}).get("thumbnail", "")).strip().upper()[:60]
         video.updated_at = now()
         session.add(video)

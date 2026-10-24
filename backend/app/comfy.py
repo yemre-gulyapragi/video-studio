@@ -18,6 +18,9 @@ LTX_TEXT_ENCODER = "t5xxl_fp8_e4m3fn_scaled.safetensors"
 WAN_MODEL = "Wan2.2-TI2V-5B-Q8_0.gguf"
 WAN_TEXT_ENCODER = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
 WAN_VAE = "wan2.2_vae.safetensors"
+# Hızlı animasyon: FastWan (FastVideo) damıtma LoRA'sı, 4 adımda video (Kijai/WanVideo_comfy, Apache 2.0).
+WAN_FAST_LORA = "Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors"
+WAN_FAST_FILES = {f"loras/{WAN_FAST_LORA}": 660874456}
 # Tam dosya boyutları: yarıda kesilen indirme "kurulu" sayılmasın.
 WAN_FILES = {
     f"diffusion_models/{WAN_MODEL}": 5400179040,

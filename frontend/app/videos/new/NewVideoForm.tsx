@@ -15,7 +15,7 @@ export default function NewVideoForm() {
   const [bulk, setBulk] = useState(false);
   const [topic, setTopic] = useState("");
   const [topics, setTopics] = useState("");
-  const [storyMode, setStoryMode] = useState<"ai" | "manuel">("ai");
+  const [storyMode, setStoryMode] = useState<"ai" | "manuel" | "senaryo">("ai");
   const [manualStory, setManualStory] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -37,7 +37,7 @@ export default function NewVideoForm() {
           workflow_id: wf.id,
           topic,
           story_mode: storyMode,
-          manual_story: storyMode === "manuel" ? manualStory : "",
+          manual_story: storyMode === "ai" ? "" : manualStory,
         });
         router.push(`/videos/view/?id=${v.id}`);
       }
@@ -46,7 +46,11 @@ export default function NewVideoForm() {
     }
   };
 
-  const ready = bulk ? topics.trim() : topic.trim() && (storyMode === "ai" || manualStory.trim());
+  const ready = bulk
+    ? topics.trim()
+    : storyMode === "senaryo"
+      ? manualStory.trim()
+      : topic.trim() && (storyMode === "ai" || manualStory.trim());
 
   return (
     <>
@@ -75,15 +79,24 @@ export default function NewVideoForm() {
           </Field>
         ) : (
           <>
-            <Field label="Konu">
+            <Field label="Konu" hint={storyMode === "senaryo" ? "Boş bırakılırsa senaryonun başlığı kullanılır." : undefined}>
               <input className="input" value={topic} onChange={(e) => setTopic(e.target.value)} />
             </Field>
             <Field label="Hikaye modu">
-              <select className="input" value={storyMode} onChange={(e) => setStoryMode(e.target.value as "ai" | "manuel")}>
+              <select className="input" value={storyMode} onChange={(e) => setStoryMode(e.target.value as "ai" | "manuel" | "senaryo")}>
                 <option value="ai">Yapay zeka yazar (Gemini)</option>
                 <option value="manuel">Kendim yazarım</option>
+                <option value="senaryo">Hazır senaryo yapıştır (JSON)</option>
               </select>
             </Field>
+            {storyMode === "senaryo" && (
+              <Field
+                label="Senaryo"
+                hint="Senaristin verdiği JSON'u olduğu gibi yapıştır (```json bloğu da olur). Gemini hikaye yazmaz; çekimler, kadraj, hareket, kanca ve YouTube metni senaryodan alınır. İki parça varsa ikisini art arda yapıştır."
+              >
+                <textarea rows={14} className="input font-mono text-xs" value={manualStory} onChange={(e) => setManualStory(e.target.value)} />
+              </Field>
+            )}
             {storyMode === "manuel" && (
               <Field
                 label="Hikayen"

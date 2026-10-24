@@ -47,17 +47,31 @@ WAN_NEGATIVE = (
     "bad hands, morphing, flicker, duplicate character, text, subtitles, watermark"
 )
 WAN_TIMEOUT = 4 * 3600
-MODELS = {"wan": "Wan 2.2 5B (kaliteli, yavaş)", "ltx": "LTX-Video 2B (hızlı)"}
-STATUS_KEY = {"wan": "wan", "ltx": "ltxv"}
+# Hızlı animasyon (FastWan LoRA). RTX 4050 6 GB ölçümü (24 Ekim): 1280x704, 121 kare, 4 adım ~5 dk; karakter
+# konuşur gibi ağız, el ve baş hareketi yapıyor, bozulma yok. MuseTalk çizgi yüzü bozduğu için dudak senkronu yok.
+WAN_FAST_STEPS = 4
+WAN_FAST_CFG = 1.0
+WAN_FAST_SAMPLER = "lcm"
+WAN_FAST_STRETCH = 1.35  # klip çekimden kısaysa en çok bu kadar yavaşlatılır (son kare donmasın); fazlası yeni parça
+MODELS = {
+    "wan_hizli": "Wan 2.2 5B hızlı animasyon (önerilen)",
+    "wan": "Wan 2.2 5B (kaliteli, çok yavaş)",
+    "ltx": "LTX-Video 2B (hızlı)",
+}
+STATUS_KEY = {"wan_hizli": "wan_hizli", "wan": "wan", "ltx": "ltxv"}
+WAN_FAMILY = ("wan", "wan_hizli")
 
 PROMPT_SYSTEM = """You write prompts for {model_name}, an image-to-video model. The first frame is the given still image; the prompt describes what happens next. Output English only.
 - Each scene's first frame is attached as an image (scenes[].image is its position among the attached images). Describe only what is visible in that image: only the characters you can actually see, with the clothes and colors they have in the image. Never mention a listed character who is not visible in the image, not even as someone looked at or talked to; the model would cut to a new shot to show them. image_prompt is only what was requested for the image: where it disagrees with the image, follow the image.
 - scenes[].prompt: one paragraph, 40-90 words, chronological, present tense. Start with the main action in one sentence, then specific movements and gestures, then character and background details as they appear in the image, then the camera, then lighting and mood.
-{motion_rules}- Keep the same characters, place and framing. No new characters.
-- If the scene has a speaking character, the camera is static and that character stays in place facing the camera, the whole face visible the entire time, with small natural head movements and a relaxed, gently closed mouth (lip sync is added afterwards). Never describe talking, speech, words, voices or sound: the model then draws fake subtitles.
+{motion_rules}- scenes[].motion, when given, is the body movement the script asks for; make it the main action.
+- Keep the same characters, place and framing. No new characters.
+{speaking_rule}
 - Never mention text, letters, signs, captions or subtitles.
 - Refer to characters with short nouns ("the girl", "the owl"); use the given appearance tags for their looks.
 - No art-style words; the style is given and must be kept as is."""
+SPEAKING_STILL = """- If the scene has a speaking character, the camera is static and that character stays in place facing the camera, the whole face visible the entire time, with small natural head movements and a relaxed, gently closed mouth (lip sync is added afterwards). Never describe talking, speech, words, voices or sound: the model then draws fake subtitles."""
+SPEAKING_TALK = """- If the scene has a speaking character, that character talks the whole time: the mouth opens and closes naturally as if speaking, with a matching facial expression, small head movements and hand gestures; the face stays clearly visible, turned toward the camera or the listener. The listener reacts (nods, smiles, looks at the speaker). Write only "talks" or "speaks"; never quote words and never mention voices, sound, text or subtitles. The camera is static."""
 LTX_MOTION = """- Keep motion small and slow. Characters stay where they are in the image: no jumping, running, bending down, crouching, walking toward or away from the camera, turning around, spinning or leaving the frame. Good motion: nodding, blinking, a head tilt, ears, hair, clothes and tails moving, a small hand or paw gesture, background elements like rain, leaves or water moving. Large motion makes this model deform the characters.
 - Camera: "The camera is static" or "a very slow, subtle push-in"; a slow pan only if the camera note asks for it. Never pull back, zoom out, orbit or cut.
 """
@@ -72,25 +86,29 @@ TEXT_RETRIES = 2  # kareye uydurma altyazı çizilen parça en çok bu kadar kez
 def current_model() -> str:
     with Session(engine) as session:
         model = read_all(session)["video_model"]
-    return model if model in MODELS else "wan"
+    return model if model in MODELS else "wan_hizli"
 
 
 def prompt_system(model: str) -> str:
-    name, rules = ("Wan 2.2", WAN_MOTION) if model == "wan" else ("LTX-Video, a small model", LTX_MOTION)
-    return PROMPT_SYSTEM.replace("{model_name}", name).replace("{motion_rules}", rules)
+    name, rules = ("Wan 2.2", WAN_MOTION) if model in WAN_FAMILY else ("LTX-Video, a small model", LTX_MOTION)
+    speaking = SPEAKING_TALK if model == "wan_hizli" else SPEAKING_STILL
+    return PROMPT_SYSTEM.replace("{model_name}", name).replace("{motion_rules}", rules).replace("{speaking_rule}", speaking)
 
 
 def frames_for(seconds: float, model: str = "ltx") -> list[int]:
-    """Sahne süresi için parça kare sayıları (LTX 8k+1, Wan 4k+1). Parçalar birer kare örtüşür."""
-    limit, step = (WAN_MAX_FRAMES, 4) if model == "wan" else (MAX_FRAMES, 8)
+    """Sahne süresi için parça kare sayıları (LTX 8k+1, Wan 4k+1). Parçalar birer kare örtüşür.
+    Hızlı animasyonda biraz uzun çekim de tek parçada üretilir, sonra hafifçe yavaşlatılır."""
+    limit, step = (WAN_MAX_FRAMES, 4) if model in WAN_FAMILY else (MAX_FRAMES, 8)
     needed = max(int(math.ceil(seconds * GEN_FPS)), 1)
+    if model == "wan_hizli" and needed <= WAN_MAX_FRAMES * WAN_FAST_STRETCH:
+        return [min(WAN_MAX_FRAMES, step * math.ceil(needed / step) + 1)]
     count = max(1, math.ceil(needed / (limit - 1)))
     per = math.ceil(needed / count)
     return [min(limit, step * math.ceil(per / step) + 1)] * count
 
 
 def size_for(aspect: str, model: str = "ltx") -> tuple[int, int]:
-    sizes = WAN_SIZES if model == "wan" else SIZES
+    sizes = WAN_SIZES if model in WAN_FAMILY else SIZES
     return sizes.get(aspect, sizes["9:16"])
 
 
@@ -143,7 +161,18 @@ def build_workflow(prompt: str, image_name: str, width: int, height: int, frames
     }
 
 
-def build_wan_workflow(prompt: str, image_name: str, width: int, height: int, frames: int, seed: int) -> dict:
+def build_wan_workflow(prompt: str, image_name: str, width: int, height: int, frames: int, seed: int,
+                       fast: bool = False) -> dict:
+    wf = _wan_nodes(prompt, image_name, width, height, frames, seed)
+    if fast:
+        wf["lora"] = {"class_type": "LoraLoaderModelOnly",
+                      "inputs": {"model": ["unet", 0], "lora_name": comfy.WAN_FAST_LORA, "strength_model": 1.0}}
+        wf["shift"]["inputs"]["model"] = ["lora", 0]
+        wf["sample"]["inputs"].update(steps=WAN_FAST_STEPS, cfg=WAN_FAST_CFG, sampler_name=WAN_FAST_SAMPLER)
+    return wf
+
+
+def _wan_nodes(prompt: str, image_name: str, width: int, height: int, frames: int, seed: int) -> dict:
     return {
         "unet": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": comfy.WAN_MODEL}},
         "shift": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["unet", 0], "shift": WAN_SHIFT}},
@@ -198,8 +227,12 @@ def _drop_output(info: dict) -> None:
 def render_segment(image: Path, prompt: str, width: int, height: int, frames: int, seed: int,
                    should_stop: Callable[[], bool], model: str = "ltx") -> bytes:
     base = _base()
-    if model == "wan":
-        build, family, timeout = build_wan_workflow, "wan", WAN_TIMEOUT
+    if model in WAN_FAMILY:
+        fast = model == "wan_hizli"
+        family, timeout = "wan", WAN_TIMEOUT
+
+        def build(*args):
+            return build_wan_workflow(*args, fast=fast)
     else:
         build, family, timeout = build_workflow, "ltxv", TIMEOUT
     with gpu.use("comfy"):
@@ -246,7 +279,9 @@ def make_clip(image: Path, prompt: str, seed: int, seconds: float, aspect: str, 
         if i < len(plan) - 1:
             start = work / f"{seg.stem}_son.png"
             media.last_frame(seg, start)
-    media.fit_clip(segments, out, seconds, *out_size)
+    produced = (sum(plan) - (len(plan) - 1)) / GEN_FPS
+    stretch = min(seconds / produced, WAN_FAST_STRETCH) if model == "wan_hizli" and seconds > produced else 1.0
+    media.fit_clip(segments, out, seconds, *out_size, stretch=stretch)
 
 
 def fallback_prompt(scene: Scene, speaking: bool) -> str:
@@ -304,13 +339,14 @@ def write_prompts(video_id: int) -> None:
                     "description_tr": s.description,
                     "emotion_tr": s.emotion,
                     "camera_tr": s.camera,
+                    "motion": s.motion,
                     "speaking_character": names.get(s.speaker_character_id, "") if s.line.strip() else "",
                 }
                 for s in scenes
             ],
         }
         key, models = settings["gemini_api_key"], [settings["gemini_model"], settings["gemini_fallback_model"]]
-        model = settings["video_model"] if settings["video_model"] in MODELS else "wan"
+        model = settings["video_model"] if settings["video_model"] in MODELS else "wan_hizli"
         ids = [s.id for s in scenes]
     schema = {
         "type": "object",

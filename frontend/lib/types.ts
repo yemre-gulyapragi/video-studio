@@ -98,7 +98,7 @@ export type Candidate = {
 
 export type EngineStatus = {
   installed: boolean;
-  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean; ltxv: boolean; wan: boolean; flux: boolean };
+  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean; ltxv: boolean; wan: boolean; wan_hizli: boolean; flux: boolean };
   running: boolean;
   started_here: boolean;
   ipadapter_node: boolean | null;
@@ -120,6 +120,8 @@ export type SceneFields = {
   image_from: number;
   shot: "" | "genis" | "orta" | "yakin";
   tag: string;
+  /** Hazır senaryodaki beden hareketi (İngilizce); video istemine girer. */
+  motion: string;
 };
 
 export type Scene = SceneFields & {

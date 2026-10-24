@@ -46,6 +46,9 @@ MODELS = [
      "models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"),
     (f"{HF}/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors",
      "models/vae/wan2.2_vae.safetensors"),
+    # Hızlı animasyon: FastWan damıtma LoRA'sı (4 adım), Apache 2.0.
+    (f"{HF}/Kijai/WanVideo_comfy/resolve/aa54e51f027c19a1baaef63a1c712461b74f95f0/FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors",
+     "models/loras/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors"),
     # Sahne görseli: FLUX.1 Kontext dev GGUF Q4_K_S (FLUX.1 [dev] Non-Commercial License), FLUX VAE ve CLIP-L,
     # Turbo-Alpha 8 adım LoRA (alimama-creative, Apache 2.0 değil: FLUX dev türevi). Metin kodlayıcı T5 yukarıda.
     (f"{HF}/QuantStack/FLUX.1-Kontext-dev-GGUF/resolve/2d083027732f81e5548620b57ac47da22d30aa5a/flux1-kontext-dev-Q4_K_S.gguf",

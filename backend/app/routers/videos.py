@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from app import cloud, imaging, options, story, telegram_bot
+from app import cloud, imaging, options, scenario, story, telegram_bot
 from app.db import UPLOAD_DIR, get_session
 from app.files import AUDIO_TYPES, delete_file, save_upload
 from app.models import Character, MusicTrack, Scene, Video, Workflow, now
@@ -42,6 +42,7 @@ class SceneIn(BaseModel):
     image_from: int = 0  # çekim çekim: görselini aldığı sahnenin ESKİ sırası; kaydederken yeni sıraya çevrilir
     shot: str = ""
     tag: str = ""
+    motion: str = ""
 
 
 class StoryIn(BaseModel):
@@ -115,6 +116,12 @@ def touch(v: Video, status: Optional[str] = None) -> None:
 def create_one(session: Session, wf: Workflow, topic: str, story_mode: Optional[str], manual: str) -> Video:
     if story_mode == "manuel" and not manual.strip():
         raise HTTPException(400, "Kendim yazarım modunda hikaye metni boş olamaz")
+    if story_mode == "senaryo":
+        try:
+            parsed = scenario.parse(manual, story.speaker_options(session, wf))
+        except scenario.ScenarioError as exc:
+            raise HTTPException(400, str(exc))
+        topic = topic.strip() or parsed["title"]
     v = Video(workflow_id=wf.id, topic=topic.strip(), story_mode=story_mode, manual_story=manual)
     v.est_minutes = estimate_minutes(wf)
     session.add(v)

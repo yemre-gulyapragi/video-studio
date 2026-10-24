@@ -95,6 +95,7 @@ export default function VideoView() {
       <p className="-mt-4 mb-6 text-sm text-slate-400">
         {video.workflow_name}
         {video.story_mode === "manuel" && " · kendi hikayen"}
+        {video.story_mode === "senaryo" && " · hazır senaryo"}
       </p>
       <ErrorText error={error} />
 

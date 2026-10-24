@@ -52,6 +52,8 @@ def model_status() -> dict[str, bool]:
         and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI-GGUF").exists(),
         "wan": all(_complete(MODELS / rel, size) for rel, size in comfy.WAN_FILES.items())
         and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI-GGUF").exists(),
+        "wan_hizli": all(_complete(MODELS / rel, size) for rel, size in {**comfy.WAN_FILES, **comfy.WAN_FAST_FILES}.items())
+        and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI-GGUF").exists(),
     }
 
 

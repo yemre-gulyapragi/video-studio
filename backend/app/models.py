@@ -144,6 +144,7 @@ class Scene(SQLModel, table=True):
     image_from: int = 0
     shot: str = ""  # genis | orta | yakin (kadraj; aynı görselde yakın plan kırpılarak elde edilir)
     tag: str = ""  # ekranın üstünde yazan etiket, ör. "LATER IN THIS EPISODE..."
+    motion: str = ""  # hazır senaryodaki beden hareketi (İngilizce, ör. "waves and smiles"); video istemine girer
 
 
 class MusicTrack(SQLModel, table=True):

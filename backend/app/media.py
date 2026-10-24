@@ -184,11 +184,23 @@ def render_still(
     tmp.replace(out)
 
 
-def fit_clip(segments: list[Path], out: Path, seconds: float, width: int, height: int) -> None:
+def crop_framing(image: Path, out: Path, framing: Framing, width: int, height: int) -> None:
+    """Görselin kadraja (yakın/orta plan) düşen kısmı, video modeline başlangıç karesi olarak."""
+    b = framing.base
+    vf = (
+        f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase:flags=lanczos,crop={width * 2}:{height * 2},"
+        f"crop=in_w/{b}:in_h/{b}:'max(0,min(in_w-out_w,{framing.fx}*in_w-out_w/2))':"
+        f"'max(0,min(in_h-out_h,{framing.fy}*in_h-out_h/2))',scale={width}:{height}:flags=lanczos"
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    run(["-i", str(image), "-vf", vf, "-frames:v", "1", str(out)])
+
+
+def fit_clip(segments: list[Path], out: Path, seconds: float, width: int, height: int, stretch: float = 1.0) -> None:
     """Üretilen video parçalarını tek klibe çevirir: büyütür, ortadan kırpar, FPS'e çevirir, süreyi tutturur.
 
-    Sonraki parçalar öncekinin son karesinden başladığı için ilk kareleri atılır. Klip kısa kalırsa
-    son kare bekletilir.
+    Sonraki parçalar öncekinin son karesinden başladığı için ilk kareleri atılır. stretch > 1 klibi o oranda
+    yavaşlatır; klip yine kısa kalırsa son kare bekletilir.
     """
     inputs: list[str] = []
     graph = []
@@ -198,7 +210,7 @@ def fit_clip(segments: list[Path], out: Path, seconds: float, width: int, height
         graph.append(f"[{i}:v]{trim}setsar=1[s{i}]")
     joined = "".join(f"[s{i}]" for i in range(len(segments)))
     graph.append(
-        f"{joined}concat=n={len(segments)}:v=1:a=0,"
+        f"{joined}concat=n={len(segments)}:v=1:a=0,{f'setpts={stretch:.4f}*PTS,' if stretch > 1 else ''}"
         f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},"
         f"fps={FPS},tpad=stop_mode=clone:stop_duration={seconds:.3f},format=yuv420p[v]"
     )
