@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
 from app import (
-    cloud, comfy, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, video_gen,
+    cloud, comfy, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, validation, video_gen,
     voice, worker,
 )
 from app.db import UPLOAD_DIR, engine, init_db
@@ -1770,7 +1770,10 @@ def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):
     assert body[5]["speaker_character_id"] is None and body[5]["line"] == ""
     assert body[0]["speaker_character_id"] == emma["id"] and body[1]["speaker_character_id"] == ellie["id"]
     with Session(engine) as session:
-        publish = session.get(Video, vid).publish_text
+        video = session.get(Video, vid)
+        publish = video.publish_text
+        # Hazır senaryo da geçerli bir hikaye modu; yoksa "Üretimi başlat" "Hikaye modu" eksik der.
+        assert "story_mode" not in {m["field"] for m in validation.video_missing(session, video)}
     assert publish.startswith("Learn English | A Day in the Park") and "✅ bench – Sit on the bench." in publish
 
 

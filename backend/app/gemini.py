@@ -105,8 +105,14 @@ def generate_json(
                     json=payload,
                     timeout=timeout,
                 )
+            except httpx.TimeoutException:
+                # Yoğunlukta model hiç yanıt vermiyor; aynı modeli tekrar beklemek dakikalar kaybettirir, yedeğe geç.
+                last_error = f"{model}: {timeout:.0f} sn içinde yanıt vermedi"
+                log.warning("Gemini %s deneme %d: %s", model, attempt + 1, last_error)
+                break
             except httpx.HTTPError as exc:
                 last_error = f"Bağlantı hatası ({model}): {exc}"
+                log.warning("Gemini %s deneme %d: %s", model, attempt + 1, last_error)
                 continue
             if response.status_code == 200:
                 return _parse(response.json()), model

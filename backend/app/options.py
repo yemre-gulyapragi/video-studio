@@ -10,6 +10,7 @@ PLATFORMS = {
 }
 
 DURATIONS = {
+    10: "10 sn",
     15: "15 sn",
     30: "30 sn",
     45: "45 sn",
@@ -61,7 +62,7 @@ SCENE_MODES = {
     "cekim": "Çekim çekim (her replik ayrı çekim, kamera hareketli görsel; uzun videolar için hızlı)",
 }
 
-STORY_MODES = {"ai": "Yapay zeka yazar", "manuel": "Kendim yazarım"}
+STORY_MODES = {"ai": "Yapay zeka yazar", "manuel": "Kendim yazarım", "senaryo": "Hazır senaryo (JSON)"}
 
 VIDEO_STATUSES = {
     "hikaye_yaziliyor": "Hikaye yazılıyor",

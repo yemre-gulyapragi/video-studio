@@ -1,6 +1,6 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, ErrorText, MissingList, PageHeader, StatusBadge } from "@/components/ui";
 import { api, formatMinutes, formatSeconds, getOptions, outputUrl } from "@/lib/api";
@@ -36,6 +36,7 @@ const label = (opts: { value: string | number; label: string }[], v: string | nu
 
 export default function VideoView() {
   const id = useSearchParams().get("id");
+  const router = useRouter();
   const [polling, setPolling] = useState(false);
   const { data: video, setData: setVideo, reload } = useLoad<Video>(id ? `/api/videos/${id}` : null, polling ? 1500 : undefined);
   const { data: wf } = useLoad<Workflow>(video ? `/api/workflows/${video.workflow_id}` : null);
@@ -91,6 +92,22 @@ export default function VideoView() {
     <>
       <PageHeader title={video.topic || "(konu yok)"}>
         <StatusBadge status={video.status} label={video.status_label} />
+        {!["uretiliyor", "buluta_gonderildi"].includes(video.status) && (
+          <Button
+            variant="danger"
+            onClick={async () => {
+              if (!confirm(`"${video.topic || video.title}" silinsin mi? Masaüstündeki çıktı klasörü silinmez.`)) return;
+              try {
+                await api.del(`/api/videos/${video.id}`);
+                router.push("/dashboard/");
+              } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            Videoyu sil
+          </Button>
+        )}
       </PageHeader>
       <p className="-mt-4 mb-6 text-sm text-slate-400">
         {video.workflow_name}

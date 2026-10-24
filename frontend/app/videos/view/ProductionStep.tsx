@@ -164,7 +164,8 @@ export default function ProductionStep({
       )}
       <p className="mt-2 text-xs text-slate-500">
         Biten replik, klip parçası ve dudak klibi diske yazılır; duraklatılan veya kapanan iş kaldığı yerden devam eder. &quot;Video&quot;
-        sahneleri LTX-Video ile üretilir (laptopta sahne başına 1-2 dakika), &quot;kamera&quot; sahneleri görsel üzerine kamera hareketidir.
+        sahneleri API / Motor Ayarları&apos;nda seçili video modeliyle üretilir (Wan 2.2 hızlı animasyonda 5 sn&apos;lik çekim ~5 dakika),
+        &quot;kamera&quot; sahneleri görsel üzerine kamera hareketidir.
       </p>
     </>
   );
