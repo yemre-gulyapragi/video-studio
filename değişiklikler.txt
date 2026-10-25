@@ -171,3 +171,20 @@ Senaryo:
 Gece üretimi:
 [x] Prizdeyken kapak kapanınca hiçbir şey yapmaz (pilde uyur). Windows Update 1 Kasım'a kadar duraklatıldı.
 [x] Kuyruk bitince bilgisayar kapanır (Ayarlar'dan değiştirilebilir).
+[x] Kapak renkleri örnek kanal gibi: sarı "SLOW ENGLISH", beyaz merak cümlesi.
+[x] Uçtan uca deneme (Deneme - 10 sn, "Muffin Took the Ball!"): senaryo kontrolü -> görseller 3,3 dk ->
+    müzik önerisi (OmniRoute) -> üretim 8 dk. Çıktı 24,2 sn: açılış + kelime kartı + 10 sn hikaye + kapanış.
+    Hızlı kesme, mor altyazı, kaymış .srt ve kapak yazısı doğru. Klasör: Masaüstü\ytvideolarçocuk\deneme-10-sn\
+
+9) 25 EKİM - LTX-2.3 DENEMESİ
+-----------------------------
+[x] Kalan ~33 GB indi, SHA kontrolü tamam. Eksik çıkan 12,6 MB'lık hdr-scene-emb dosyası elle indirildi.
+[x] Wan2GP ayrı Python ortamı: engines\Wan2GP\.venv (Python 3.12, torch 2.10 + CUDA 12.6).
+    NVIDIA sürücüsü 546 olduğu için CUDA 13 değil 12.6 kullanıldı.
+[x] Tek deneme (aynı görsel, aynı cümle, aynı ses; Wan2GP "sese göre video" modu, Q4 22B, profil 5):
+    5 sn'lik çekim 6 dk 43 sn (Wan hızlı ~5 dk). RAM 16 GB'ın tamamını kullandı, ekran kartı 85°C.
+    SONUÇ: gerçek dudak senkronu YOK. Ağız konuşma boyunca kapalı gülümsemede kalıyor, baş yana dönüyor,
+    görüntü Wan'dan yumuşak. Öneri: Wan hızlı kalsın, LTX uygulamaya eklenmedi.
+    Masaüstü: karsilastirma_wan_ltx.mp4 (solda Wan, sağda LTX), wan_hizli_ornek_sesli.mp4, ltx_ornek_sesli.mp4
+    Karar senin: LTX'ten vazgeçilirse engines\Wan2GP\ckpts (~33 GB) ve engines\Wan2GP\.venv silinebilir.
+[x] Gece ayarı "kuyruk bitince bilgisayarı kapat" AÇIK (denemeler sırasında geçici kapatılmıştı).
