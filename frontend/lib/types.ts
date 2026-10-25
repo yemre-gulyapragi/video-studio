@@ -98,7 +98,7 @@ export type Candidate = {
 
 export type EngineStatus = {
   installed: boolean;
-  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean; ltxv: boolean; wan: boolean; wan_hizli: boolean; flux: boolean };
+  models: { sdxl: boolean; lightning: boolean; ipadapter: boolean; ltxv: boolean; wan: boolean; wan_hizli: boolean; flux: boolean; ltx23: boolean };
   running: boolean;
   started_here: boolean;
   ipadapter_node: boolean | null;

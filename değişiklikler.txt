@@ -183,8 +183,15 @@ Gece üretimi:
     NVIDIA sürücüsü 546 olduğu için CUDA 13 değil 12.6 kullanıldı.
 [x] Tek deneme (aynı görsel, aynı cümle, aynı ses; Wan2GP "sese göre video" modu, Q4 22B, profil 5):
     5 sn'lik çekim 6 dk 43 sn (Wan hızlı ~5 dk). RAM 16 GB'ın tamamını kullandı, ekran kartı 85°C.
-    SONUÇ: gerçek dudak senkronu YOK. Ağız konuşma boyunca kapalı gülümsemede kalıyor, baş yana dönüyor,
-    görüntü Wan'dan yumuşak. Öneri: Wan hızlı kalsın, LTX uygulamaya eklenmedi.
+    İlk yorumum (karelerden): dudak senkronu zayıf. KULLANICI KARARI (sesli izleyerek): LTX daha iyi, ağız oturuyor.
+    -> LTX-2.3 varsayılan video modeli yapıldı (aşağıda).
     Masaüstü: karsilastirma_wan_ltx.mp4 (solda Wan, sağda LTX), wan_hizli_ornek_sesli.mp4, ltx_ornek_sesli.mp4
-    Karar senin: LTX'ten vazgeçilirse engines\Wan2GP\ckpts (~33 GB) ve engines\Wan2GP\.venv silinebilir.
 [x] Gece ayarı "kuyruk bitince bilgisayarı kapat" AÇIK (denemeler sırasında geçici kapatılmıştı).
+[x] LTX-2.3 uygulamaya eklendi ve VARSAYILAN video modeli oldu (API / Motor Ayarları'ndan Wan'a dönülebilir).
+    Hareketli çekimlerin hepsi tek seferde üretilir (model bir kez yüklenir, backend/sidecar/ltx_runner.py);
+    konuşan çekime kendi seslendirmesi verilir, replik isteme tırnak içinde eklenir; biten klip hemen kaydedilir.
+    Üretimden önce ComfyUI kapatılır (LTX 16 GB RAM'in tamamını kullanıyor).
+    Süre (10 dk, yarısı hareketli): ~8-8,5 saat. Hepsi hareketli olsaydı ~14-15 saat.
+[x] Çekim modunda bütün geçişler düz kesme (örnek kanal gibi; mekân değişince de yumuşak geçiş yok).
+[x] Senarist paketine kamera açısı kuralı: her yeni görselde açı değişir (arkadan omuz üstü, yandan, önden yakın,
+    kalabalık geniş plan, alttan).

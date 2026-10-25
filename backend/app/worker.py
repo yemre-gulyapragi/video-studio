@@ -21,7 +21,7 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import cards, comfy, comfy_process, gpu, lips, media, options, power, subtitles, video_gen, voice
+from app import cards, comfy, comfy_process, gpu, lips, ltx_gen, media, options, power, subtitles, video_gen, voice
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
@@ -134,8 +134,8 @@ def shot_mode(wf: Workflow) -> bool:
 
 def needs_lips(wf: Workflow, s: Scene) -> bool:
     # Çekim çekim modunda (öğrenme kanalı tarzı) ağız hareketi yok; uzun videoda saatler sürerdi.
-    # Hızlı animasyonda konuşmayı Wan çiziyor; MuseTalk çizgi yüzü bozuyor.
-    if s.kind == "video" and video_gen.current_model() == "wan_hizli":
+    # Hızlı animasyonda konuşmayı Wan, LTX-2.3'te sese göre LTX çiziyor; MuseTalk çizgi yüzü bozuyor.
+    if s.kind == "video" and video_gen.current_model() in video_gen.TALKING_MODELS:
         return False
     return lips.needed(s) and not shot_mode(wf)
 
@@ -225,6 +225,12 @@ class Job:
             pending = [s for s in scenes if s.status != "tamamlandi"]
             if pending:
                 self.mark(session, v, scenes, "klip")
+                moving = [s for s in pending if s.kind == "video"]
+                if moving and video_gen.current_model() == "ltx23":
+                    if any(not s.video_prompt for s in moving):
+                        session.close()
+                        return video_gen.write_prompts(self.id)
+                    return self.ltx_clips(session, wf, scenes, moving)
                 return self.clip(session, wf, scenes, pending[0])
             talking = [s for s in scenes if s.lip_status == "bekliyor"]
             if talking:
@@ -353,6 +359,60 @@ class Job:
             lip_status="bekliyor" if talking else "", lip_note="",
         )
         power.clip_done(kind)
+
+    def ltx_clips(self, session: Session, wf: Workflow, scenes: list[Scene], batch: list[Scene]) -> None:
+        """Hareketli çekimlerin hepsi LTX-2.3 ile tek seferde (model bir kez yüklenir). Konuşan çekimde video
+        replik sesine göre üretilir. Biten klip hemen kaydedilir; iş kesilirse kalanlardan devam edilir."""
+        if not ltx_gen.installed():
+            raise media.MediaError(
+                "LTX-2.3 kurulu değil (engines\\Wan2GP). API / Motor Ayarları'ndan başka video modeli seç."
+            )
+        slots = scene_slots(wf, scenes)
+        width, height = resolution(wf)
+        gen_w, gen_h = ltx_gen.size_for(platform(wf)["aspect"])
+        folder = self.work_dir("klipler")
+        raw = folder / "ltx"
+        items, targets = [], {}
+        for s in batch:
+            seconds = slots[scenes.index(s)].clip
+            image = upload_path(s.image_path)
+            if not image:
+                raise media.MediaError(f"Sahne {s.order} görseli bulunamadı")
+            frame = framing(wf, s)
+            if frame != media.WIDE:  # çekim çekim: klip yakın/orta kadrajdan başlar
+                start = folder / f"sahne_{s.order:02d}_kadraj.png"
+                media.crop_framing(image, start, frame, gen_w, gen_h)
+                image = start
+            speaks = bool(s.line.strip()) and has_audio(s)
+            audio = None
+            if speaks:
+                audio = ltx_gen.padded_voice(UPLOAD_DIR / s.audio_path, seconds, raw / f"sahne_{s.order:02d}_ses.wav")
+            out = raw / f"sahne_{s.order:02d}_ltx.mp4"
+            items.append({
+                "id": s.id, "image": str(image), "audio": str(audio) if audio else None,
+                "prompt": ltx_gen.prompt_with_line(s.video_prompt, s.line if speaks else ""),
+                "seconds": seconds, "seed": s.image_seed or s.id, "width": gen_w, "height": gen_h, "out": str(out),
+            })
+            targets[s.id] = (out, folder / f"sahne_{s.order:02d}.mp4", seconds)
+        session.close()
+        errors: list[str] = []
+
+        def on_result(msg: dict) -> None:
+            if not msg.get("ok"):
+                errors.append(f"LTX klibi üretilemedi: {msg.get('error', '?')}")
+                return
+            produced, final, seconds = targets[msg["id"]]
+            media.fit_clip([produced], final, seconds, width, height)
+            self.save_scene(msg["id"], "klip", clip_path=final.relative_to(UPLOAD_DIR).as_posix(),
+                            clip_duration=seconds, status="tamamlandi", lip_status="", lip_note="")
+            power.clip_done("video")
+
+        try:
+            ltx_gen.run(items, raw / "gecici", on_result, self.stopped)
+        except voice.VoiceStopped:
+            raise Stopped()
+        if errors:
+            raise media.MediaError(errors[0])
 
     def lip_sync(self, session: Session, wf: Workflow, talking: list[Scene]) -> None:
         folder = self.work_dir("klipler")

@@ -107,8 +107,8 @@ WAN_FIXED_SECONDS = 120
 # Hızlı animasyon (FastWan LoRA, 4 adım), 24 Ekim ölçümü: 5 sn'lik klip 296-311 sn (VAE çözme dahil).
 WAN_FAST_SECONDS_PER_VIDEO_SECOND = 62
 # Çekim çekim modunda hareketli çekim başına (~5 sn klip) ve bir kerelik model yükleme.
-VIDEO_SECONDS_PER_SHOT = {"wan_hizli": 310, "wan": 1220, "ltx": 60}
-VIDEO_FIXED_SECONDS = {"wan_hizli": 60, "wan": 120, "ltx": 30}
+VIDEO_SECONDS_PER_SHOT = {"ltx23": 400, "wan_hizli": 310, "wan": 1220, "ltx": 60}  # ltx23: 25 Ekim ölçümü ~6,7 dk
+VIDEO_FIXED_SECONDS = {"ltx23": 120, "wan_hizli": 60, "wan": 120, "ltx": 30}
 LIPS_SECONDS = {"musetalk": (30, 25), "mouth": (5, 11)}  # (yükleme, konuşan sahne başına)
 # Çekim çekim modu (23 Ekim ölçümü): 5 sn'lik kamera klibi 1080p ~1 sn; 70 klip 720p birleştirme 86 sn
 # (iki kodlama: parçalar + altyazılı son geçiş). Kısa yavaş İngilizce replik Chatterbox'ta ~7 sn.

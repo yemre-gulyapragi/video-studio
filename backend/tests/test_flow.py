@@ -14,10 +14,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
 from app import (
-    cards, cloud, comfy, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, validation, video_gen,
+    cards, cloud, comfy, ltx_gen, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, validation, video_gen,
     voice, worker,
 )
 from app.db import UPLOAD_DIR, engine, init_db
+from app.routers import settings as settings_router
 from app.main import app
 
 init_db()
@@ -176,6 +177,9 @@ def fake_media(monkeypatch):
 
     monkeypatch.setattr(media, "punch_cuts", punch_cuts)
     monkeypatch.setattr(cards, "installed", lambda: False)  # testler gerçek Remotion'u açmaz
+    # Testler Wan akışını varsayar; LTX-2.3 bu bilgisayarda kurulu olsa da gerçek LTX asla açılmaz.
+    monkeypatch.setitem(settings_router.DEFAULTS, "video_model", "wan_hizli")
+    monkeypatch.setattr(ltx_gen, "run", lambda *a, **k: pytest.fail("gerçek LTX çağrılmamalı"))
     return state
 
 
@@ -1697,6 +1701,7 @@ def test_box_subtitles_chunks_and_framing():
     assert media.framing_for("yakin", 0.8).base > media.framing_for("orta", 0.8).base > 1
     assert media.framing_for("genis", 0.8) == media.WIDE
     assert media.scene_cuts(["", ""], hard=True) == [False, True]
+    assert media.scene_cuts(["park", "ev"], hard=True) == [False, True]  # çekim modunda mekân değişse de düz kesme
 
 
 def test_fast_cut_plan_and_render(tmp_path: Path):
@@ -1818,6 +1823,57 @@ def test_scenario_checker_flags_style_problems():
     assert scenario._thumbnail({"youtube": {"thumbnail_text": "What happened to Max?"}}) == "WHAT HAPPENED TO MAX?"
     bad = scenario.check("{bozuk", 0)
     assert "geçerli JSON değil" in bad["problems"][0] and bad["fix_prompt"].startswith("The script checker")
+
+
+def test_ltx23_makes_all_moving_shots_in_one_batch_with_their_voices(tmp_path: Path, monkeypatch, fake_gemini,
+                                                                      fake_comfy, fake_media):
+    emma, ellie = make_character("Emma"), make_character("Ellie")
+    wf = complete_workflow(
+        emma["id"], str(tmp_path), duration_sec=30, scene_mode="cekim", content_type="ingilizce",
+        narrator_mode="yok", character_ids=[emma["id"], ellie["id"]],
+    )
+    shots = [
+        {"n": n, "setting": "park", "speaker": ["Emma", "Ellie", "none", "Emma"][n - 1],
+         "line": ["Wow! Wow!", "My ball!", "", "Good job!"][n - 1], "description": "They play.",
+         "motion": "" if n == 2 else "waves", "emotion": "happy", "image": "new", "shot": "wide"}
+        for n in range(1, 5)
+    ]
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "story_mode": "senaryo",
+                                           "manual_story": json.dumps({"title": "Park", "shots": shots})}).json()["id"]
+    write_stories()
+    client.post(f"/api/videos/{vid}/approve-story")
+    make_images(100)
+    client.post(f"/api/videos/{vid}/approve-storyboard")
+    client.post(f"/api/videos/{vid}/music", files={"file": ("m.wav", WAV, "audio/wav")})
+    client.put("/api/settings", json={"values": {"video_model": "ltx23"}})
+    batches = []
+
+    def fake_run(items, tmp_dir, on_result, should_stop=lambda: False):
+        batches.append(items)
+        for item in items:
+            Path(item["out"]).parent.mkdir(parents=True, exist_ok=True)
+            Path(item["out"]).write_bytes(b"ltx")
+            on_result({"id": item["id"], "ok": True})
+
+    monkeypatch.setattr(ltx_gen, "installed", lambda: True)
+    monkeypatch.setattr(ltx_gen, "run", fake_run)
+    monkeypatch.setattr(ltx_gen, "padded_voice", lambda audio, seconds, out: out)
+    monkeypatch.setattr(media, "fit_clip", lambda segments, out, *a, **k: out.write_bytes(segments[0].read_bytes()))
+    started = client.post(f"/api/videos/{vid}/start")
+    assert started.status_code == 200, started.text
+    v = produce(vid, 100)
+    assert v["status"] == "tamamlandi", v["error"]
+    assert len(batches) == 1  # model bir kez yüklenir
+    items = batches[0]
+    moving = [s for s in v["scenes"] if s["kind"] == "video"]
+    assert len(items) == len(moving) >= 2
+    by_id = {s["id"]: s for s in v["scenes"]}
+    for item in items:
+        line = by_id[item["id"]]["line"]
+        assert bool(item["audio"]) == bool(line)  # konuşan çekime kendi sesi, sessize ses yok
+        assert item["prompt"].endswith(f'says: "{line}"') if line else "says" not in item["prompt"]
+    assert all(s["clip_path"] and s["lip_status"] == "" for s in v["scenes"])
+    assert video_gen.prompt_system("ltx23").count("LTX-2.3") and "talks the whole time" in video_gen.prompt_system("ltx23")
 
 
 def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):

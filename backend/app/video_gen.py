@@ -54,11 +54,13 @@ WAN_FAST_CFG = 1.0
 WAN_FAST_SAMPLER = "lcm"
 WAN_FAST_STRETCH = 1.35  # klip çekimden kısaysa en çok bu kadar yavaşlatılır (son kare donmasın); fazlası yeni parça
 MODELS = {
-    "wan_hizli": "Wan 2.2 5B hızlı animasyon (önerilen)",
+    "ltx23": "LTX-2.3 konuşan animasyon, dudak senkronlu (önerilen)",
+    "wan_hizli": "Wan 2.2 5B hızlı animasyon",
     "wan": "Wan 2.2 5B (kaliteli, çok yavaş)",
     "ltx": "LTX-Video 2B (hızlı)",
 }
-STATUS_KEY = {"wan_hizli": "wan_hizli", "wan": "wan", "ltx": "ltxv"}
+STATUS_KEY = {"ltx23": "ltx23", "wan_hizli": "wan_hizli", "wan": "wan", "ltx": "ltxv"}
+TALKING_MODELS = ("wan_hizli", "ltx23")  # konuşmayı video modeli çizer; ayrıca dudak senkronu yapılmaz
 WAN_FAMILY = ("wan", "wan_hizli")
 
 PROMPT_SYSTEM = """You write prompts for {model_name}, an image-to-video model. The first frame is the given still image; the prompt describes what happens next. Output English only.
@@ -86,12 +88,15 @@ TEXT_RETRIES = 2  # kareye uydurma altyazı çizilen parça en çok bu kadar kez
 def current_model() -> str:
     with Session(engine) as session:
         model = read_all(session)["video_model"]
-    return model if model in MODELS else "wan_hizli"
+    return model if model in MODELS else "ltx23"
 
 
 def prompt_system(model: str) -> str:
-    name, rules = ("Wan 2.2", WAN_MOTION) if model in WAN_FAMILY else ("LTX-Video, a small model", LTX_MOTION)
-    speaking = SPEAKING_TALK if model == "wan_hizli" else SPEAKING_STILL
+    if model == "ltx23":  # büyük model: Wan gibi canlı hareket kaldırır
+        name, rules = "LTX-2.3", WAN_MOTION
+    else:
+        name, rules = ("Wan 2.2", WAN_MOTION) if model in WAN_FAMILY else ("LTX-Video, a small model", LTX_MOTION)
+    speaking = SPEAKING_TALK if model in TALKING_MODELS else SPEAKING_STILL
     return PROMPT_SYSTEM.replace("{model_name}", name).replace("{motion_rules}", rules).replace("{speaking_rule}", speaking)
 
 

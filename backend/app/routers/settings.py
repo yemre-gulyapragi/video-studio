@@ -23,7 +23,9 @@ DEFAULTS = {
     "image_model": "flux",  # flux (FLUX.1 Kontext, karakter tutarlı) | sdxl (SDXL + IP-Adapter, hızlı)
     "image_quality": "hizli",  # hizli (SDXL-Lightning 8 adım) | kaliteli (28 adım)
     "ipadapter_weight": "0.5",
-    "video_model": "wan_hizli",  # wan_hizli (Wan 2.2 5B + FastWan, 4 adım) | wan (20 adım, yavaş) | ltx (LTX-Video 2B)
+    # ltx23 (LTX-2.3, sese göre konuşur; 25 Ekim kararı) | wan_hizli (Wan 2.2 5B + FastWan, 4 adım)
+    # | wan (20 adım, yavaş) | ltx (LTX-Video 2B)
+    "video_model": "ltx23",
     "voice_exaggeration": "0.5",  # Chatterbox duygu yoğunluğu; sahne duygusuna göre ±0.15 oynar
     "music_volume": "0.25",  # konuşma yokken müziğin seviyesi; konuşmada ayrıca kısılır
     "brand_color": "#7B1FE8",  # kanal rengi (mor, örnek kanal gibi): kutu altyazı, rozet, kapak

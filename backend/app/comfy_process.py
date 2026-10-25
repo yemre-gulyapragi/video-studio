@@ -38,6 +38,12 @@ def _complete(path: Path, size: int) -> bool:
     return path.is_file() and path.stat().st_size == size
 
 
+def _ltx23_ready() -> bool:
+    from app import ltx_gen  # ltx_gen bu modülü kullanıyor; döngüsel içe aktarma olmasın
+
+    return ltx_gen.installed()
+
+
 def model_status() -> dict[str, bool]:
     return {
         "sdxl": (MODELS / "checkpoints" / comfy.CHECKPOINT).exists(),
@@ -54,6 +60,7 @@ def model_status() -> dict[str, bool]:
         and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI-GGUF").exists(),
         "wan_hizli": all(_complete(MODELS / rel, size) for rel, size in {**comfy.WAN_FILES, **comfy.WAN_FAST_FILES}.items())
         and (PORTABLE / "ComfyUI" / "custom_nodes" / "ComfyUI-GGUF").exists(),
+        "ltx23": _ltx23_ready(),
     }
 
 

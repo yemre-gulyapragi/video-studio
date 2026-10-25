@@ -268,9 +268,11 @@ def punch_cuts(clip: Path, out: Path, plan: list[tuple[float, float, float]], fx
 
 def scene_cuts(settings: list[str], hard: bool = False) -> list[bool]:
     """Aynı mekânda geçen ardışık sahneler arasında düz kesme; mekân değişince yumuşak geçiş.
-    hard: çekim çekim modu; mekân yazılmamış çekimler de düz kesmeyle geçer (konuşmada her çekim değişir)."""
+    hard: çekim çekim modu (örnek kanal gibi); mekân değişse de her geçiş düz kesme, yumuşak geçiş yok."""
+    if hard:
+        return [False] + [True] * (len(settings) - 1)
     norm = [s.translate(TR_FOLD).lower().strip() for s in settings]
-    return [False] + [(bool(a) or hard) and a == b for a, b in zip(norm, norm[1:])]
+    return [False] + [bool(a) and a == b for a, b in zip(norm, norm[1:])]
 
 
 def last_frame(video: Path, out: Path) -> None:

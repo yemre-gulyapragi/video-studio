@@ -86,9 +86,12 @@ def run_batch(
     should_stop: Callable[[], bool] = lambda: False,
     runner: Path = RUNNER,
     label: str = "Ses motoru",
+    python: Path | None = None,
+    cwd: Path | None = None,
 ) -> None:
-    """runner: yan süreç betiği (ses veya dudak). Günlük data/<betik adı>.log dosyasına yazılır."""
-    if not installed():
+    """runner: yan süreç betiği (ses, dudak veya LTX). Günlük data/<betik adı>.log dosyasına yazılır.
+    python / cwd: başka bir motorun ortamı (LTX: Wan2GP); verilmezse ses ortamı."""
+    if python is None and not installed():
         raise VoiceError(f"{label} kurulu değil. Proje klasöründe scripts\\ses_kur.py çalıştırılmalı.")
     tmp = DATA_DIR / "tmp"
     tmp.mkdir(exist_ok=True)
@@ -99,11 +102,11 @@ def run_batch(
     log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {command} ({len(payload.get('items', []))} öğe)\n")
     log_file.flush()
     proc = subprocess.Popen(
-        [str(PYTHON), "-u", str(runner), command, str(job)],
+        [str(python or PYTHON), "-u", str(runner), command, str(job)],
         stdout=subprocess.PIPE,
         stderr=log_file,
         env=_env(),
-        cwd=str(VOICE_DIR),
+        cwd=str(cwd or VOICE_DIR),
         text=True,
         encoding="utf-8",
         errors="replace",
