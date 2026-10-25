@@ -1,6 +1,7 @@
 """Remotion kartları: açılış, "Words in this video" kelime kartı ve kapanış (yalnızca İngilizce öğrenme kanalı).
 
-Kartlar remotion/ klasöründeki projeden render edilir ve final videonun başına / sonuna eklenir.
+Kartlar remotion/ klasöründeki projeden render edilir. Sıra: kanca (LATER IN THIS EPISODE...) -> açılış kartı ->
+hikaye -> kelime kartı -> kapanış; izleyici ilk saniyelerde karta değil hikayeye bakar.
 Remotion kurulu değilse ya da render başarısız olursa video kartsız teslim edilir; uzun üretim boşa gitmez.
 """
 
@@ -59,26 +60,30 @@ def vocabulary(manual_story: str) -> list[dict]:
     ]
 
 
-def wrap(final: Path, out: Path, before: list[Path], after: list[Path], music: Path | None, volume: float,
-         work: Path) -> None:
-    """Kartları videonun önüne ve arkasına ekler. Kartların altında videonun müziği hafifçe çalar."""
-    parts = [p.resolve() for p in (*before, final, *after)]
-    final = final.resolve()
-    inputs: list[str] = []
-    for p in parts:
+Piece = Path | tuple[float, float | None]  # kart dosyası ya da final videonun [baş, son) aralığı (None: sonuna kadar)
+
+
+def wrap(final: Path, out: Path, layout: list[Piece], music: Path | None, volume: float, work: Path) -> None:
+    """layout sırasıyla kartları ve final videonun parçalarını birleştirir. Kartların altında müzik hafifçe çalar."""
+    cards = [p.resolve() for p in layout if isinstance(p, Path)]
+    spans = [p for p in layout if not isinstance(p, Path)]
+    inputs = ["-i", str(final.resolve())]
+    for p in cards:
         inputs += ["-i", str(p)]
     graph = []
     stereo = "aformat=sample_rates=48000:channel_layouts=stereo"
-    music_index = len(parts)
+    music_index = len(cards) + 1
     if music:
         inputs += ["-stream_loop", "-1", "-i", str(music.resolve())]
-    labels = []
-    for i, p in enumerate(parts):
-        graph.append(f"[{i}:v]fps={media.FPS},format=yuv420p,setsar=1[v{i}]")
-        if p == final:
-            graph.append(f"[{i}:a]{stereo}[a{i}]")
-        else:
-            seconds = media.probe_duration(p)
+    if len(spans) > 1:
+        graph.append(f"[0:v]split={len(spans)}" + "".join(f"[fv{k}]" for k in range(len(spans))))
+        graph.append(f"[0:a]asplit={len(spans)}" + "".join(f"[fa{k}]" for k in range(len(spans))))
+    labels, card_i, span_i = [], 0, 0
+    for i, piece in enumerate(layout):
+        if isinstance(piece, Path):
+            card_i += 1
+            graph.append(f"[{card_i}:v]fps={media.FPS},format=yuv420p,setsar=1[v{i}]")
+            seconds = media.probe_duration(piece)
             if music:
                 graph.append(
                     f"[{music_index}:a]{stereo},atrim=0:{seconds:.3f},asetpts=N/SR/TB,volume={volume:.3f},"
@@ -86,8 +91,15 @@ def wrap(final: Path, out: Path, before: list[Path], after: list[Path], music: P
                 )
             else:
                 graph.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{seconds:.3f}[a{i}]")
+        else:
+            start, end = piece
+            v, a = (f"[fv{span_i}]", f"[fa{span_i}]") if len(spans) > 1 else ("[0:v]", "[0:a]")
+            span_i += 1
+            cut = f"start={start:.3f}" + (f":end={end:.3f}" if end is not None else "")
+            graph.append(f"{v}trim={cut},setpts=PTS-STARTPTS,fps={media.FPS},format=yuv420p,setsar=1[v{i}]")
+            graph.append(f"{a}atrim={cut},asetpts=PTS-STARTPTS,{stereo}[a{i}]")
         labels.append(f"[v{i}][a{i}]")
-    graph.append("".join(labels) + f"concat=n={len(parts)}:v=1:a=1[v][a]")
+    graph.append("".join(labels) + f"concat=n={len(layout)}:v=1:a=1[v][a]")
     script = work / "kartlar.txt"
     script.write_text(";\n".join(graph), encoding="utf-8")
     tmp = out.with_suffix(".tmp.mp4")

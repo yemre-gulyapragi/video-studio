@@ -75,15 +75,15 @@ class Slot:
     clip: float  # klip uzunluğu: sonraki sahneyle geçiş kadar fazlası var
 
 
-def timeline(audio_durations: list[float | None], scene_min: float = 0.0) -> list[Slot]:
-    """None: konuşmasız sahne. Replik sahne başlangıcından LEAD saniye sonra başlar.
+def timeline(audio_durations: list[float | None], scene_min: float = 0.0, silent: float = SILENT_SCENE) -> list[Slot]:
+    """None: konuşmasız sahne (silent saniye). Replik sahne başlangıcından LEAD saniye sonra başlar.
 
     scene_min: seçilen video süresi / sahne sayısı. Kısa replikli sahne bu süreye uzatılır
     (kalan kısımda müzik açılır), böylece video seçilen süreden kısa kalmaz.
     """
     slots, t = [], 0.0
     for i, dur in enumerate(audio_durations):
-        length = max(MIN_SCENE, LEAD + dur + TAIL) if dur else SILENT_SCENE
+        length = max(MIN_SCENE, LEAD + dur + TAIL) if dur else silent
         length = max(length, scene_min)
         clip = length + (XFADE if i < len(audio_durations) - 1 else 0.0)
         slots.append(Slot(round(t, 3), round(length, 3), round(clip, 3)))
@@ -232,7 +232,8 @@ def punch_plan(seconds: float, every: float, zooms: tuple[float, ...], order: in
     sonrakiler sırayla yakın / orta. order: aynı kadraj dizisi her çekimde aynı yerde tekrarlanmasın."""
     if every <= 0:
         return [(0.0, seconds, 1.0)]
-    n = max(1, int(seconds / max(every, PUNCH_MIN)))
+    # En yakın parça sayısı: 2,9 sn'lik çekim (DG ritmi) 1,45 + 1,45 sn olur; parça PUNCH_MIN'den kısa olmaz.
+    n = max(1, min(round(seconds / every), int(seconds / PUNCH_MIN)))
     step = seconds / n
     others = zooms[1:] or (1.0,)
     plan = []

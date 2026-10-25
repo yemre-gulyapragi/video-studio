@@ -84,7 +84,9 @@ VIDEO_STATUSES = {
 }
 
 SECONDS_PER_SCENE = 7
-SECONDS_PER_SHOT = 5  # çekim çekim modunda bir replik
+# Çekim çekim modunda bir replik. DG Slow English'te iki replik arası medyan 2,6-3,6 sn (25 Ekim ölçümü);
+# 10 dk = 180 çekim. Çekim bu süreye uzatılmaz, replik kadar sürer (media.timeline, scene_min yok).
+SECONDS_PER_SHOT = 60 / 18
 
 PRODUCTION_STAGES = {
     "ses": "Seslendirme",

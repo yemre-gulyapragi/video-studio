@@ -17,7 +17,9 @@ PYTHON = WAN2GP / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/p
 RUNNER = voice.RUNNER.parent / "ltx_runner.py"
 MODEL_TYPE = "ltx2_22B_distilled_gguf_q4_k_m"
 # 16 GB RAM'e sığması için en az bellek kullanan profil; sabitlenmiş RAM payı düşük tutulur.
-CLI_ARGS = ["--offline", "--profile", "5", "--perc-reserved-mem-max", "0.2", "--attention", "sdpa"]
+# SageAttention 2 (25 Ekim, Wan2GP ortamına triton-windows + sageattention cu128 wheel): aynı çekim
+# görsel farksız, model yükleme dahil 8 dk -> 7,4 dk.
+CLI_ARGS = ["--offline", "--profile", "5", "--perc-reserved-mem-max", "0.2", "--attention", "sage2"]
 SIZES = {"9:16": (704, 1280), "16:9": (1280, 704), "4:5": (768, 960), "1:1": (960, 960)}
 CKPTS = (
     "ltx-2.3-22b-distilled-Q4_K_M_light.gguf",

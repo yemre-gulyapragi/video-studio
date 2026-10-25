@@ -21,7 +21,7 @@ const HEADER_SECONDS = 1.5;
 
 // Kart süreleri (saniye). backend/app/cards.py süreyi videodan okur, burada tek kaynak.
 const cardSeconds = (id: string, words: number) =>
-  id === "Acilis" ? 3.5 : id === "Kapanis" ? 4.5 : HEADER_SECONDS + Math.min(words, MAX_WORDS) * WORD_SECONDS + 1.5;
+  id === "Acilis" ? 3 : id === "Kapanis" ? 4.5 : HEADER_SECONDS + Math.min(words, MAX_WORDS) * WORD_SECONDS + 1.5;
 
 export const cardMetadata: CalculateMetadataFunction<CardProps> = ({ props, compositionId }) => ({
   width: props.width,

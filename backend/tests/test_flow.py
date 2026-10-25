@@ -1591,7 +1591,7 @@ def test_power_status_has_battery_fields():
 def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
     tmp_path: Path, fake_gemini, fake_comfy, fake_media, monkeypatch
 ):
-    """Çekim çekim modu, 5 dk: 60 çekim iki bölümde yazılır, başa 3 çekimlik kanca eklenir; görseli paylaşan
+    """Çekim çekim modu, 5 dk: 90 çekim bölüm bölüm yazılır, başa 3 çekimlik kanca eklenir; görseli paylaşan
     çekimler ayrıca çizilmez, kaynağın görseli kopyalanır; üretimde dudak yok, kutu altyazı ve rozet var."""
     character = make_character("Grace")
     wf = complete_workflow(
@@ -1605,9 +1605,9 @@ def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
     assert v["status"] == "hikaye_onayi" and v["title"] == "Long Title"
     scenes = v["scenes"]
     # Kanca hariç çekimlerin yarısı hareketli (önce konuşanlar); kanca kamera hareketi.
-    assert len(scenes) == 63 and all(s["kind"] == "kamera" for s in scenes[:3])
-    assert sum(s["kind"] == "video" for s in scenes) == 30
-    assert sum("Şimdi yazılacak" in c["prompt"] for c in fake_gemini) == 4
+    assert len(scenes) == 93 and all(s["kind"] == "kamera" for s in scenes[:3])
+    assert sum(s["kind"] == "video" for s in scenes) == 45
+    assert sum("Şimdi yazılacak" in c["prompt"] for c in fake_gemini) == 6
     assert "A2" in next(c for c in fake_gemini if "parts" in c["schema"]["properties"])["prompt"]
     # Kanca: 40-42. çekimler (başa eklenince 43-45. sıra) görsellerini kaynaktan alır.
     assert [s["tag"] for s in scenes[:3]] == ["LATER IN THIS EPISODE..."] * 3
@@ -1632,19 +1632,28 @@ def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
     monkeypatch.setattr(cards, "installed", lambda: True)
     monkeypatch.setattr(cards, "render", lambda card, props, out: (rendered.append(card), out.parent.mkdir(
         parents=True, exist_ok=True), out.write_bytes(b"kart")))
-    monkeypatch.setattr(cards, "wrap", lambda final, out, before, after, *a: out.write_bytes(b"kartli"))
+    layouts = []
+    monkeypatch.setattr(cards, "wrap", lambda final, out, layout, *a: (layouts.append(layout), out.write_bytes(b"kartli")))
     monkeypatch.setattr(media, "probe_duration", lambda p: 2.0)
     v = produce(vid, 200)
     assert v["status"] == "tamamlandi", v["error"]
     assert rendered == ["Acilis", "Kapanis"]  # yapay zeka hikayesinde kelime listesi yok
     final = fake_media["finals"][-1]
     assert v["duration_sec"] == pytest.approx(final.total + 4.0)
+    # Sıra: kanca -> açılış kartı -> hikaye -> kapanış
+    hook_end = final.starts[3]
+    (hook, intro, story_part, outro), = layouts
+    assert hook == (0.0, hook_end) and story_part == (hook_end, None)
+    assert intro.name == "acilis.mp4" and outro.name == "kapanis.mp4"
     srt = (Path(v["output_path"]) / next(n for n in os.listdir(v["output_path"]) if n.endswith(".srt"))).read_text(
         encoding="utf-8")
     first = next(i for i, s in enumerate(v["scenes"]) if s["line"])
-    h, m, s = srt.split("\n")[1].split(" --> ")[0].replace(",", ".").split(":")
-    # altyazı açılış kartı (2 sn) kadar kayar
-    assert float(s) + 60 * int(m) == pytest.approx(final.starts[first] + media.LEAD + 2.0, abs=0.01)
+    starts = [float(t[2]) + 60 * int(t[1]) for t in (
+        line.split(" --> ")[0].replace(",", ".").split(":") for line in srt.split("\n") if " --> " in line)]
+    # kancadaki altyazı kaymaz; açılış kartından sonrakiler kart (2 sn) kadar kayar
+    assert starts[0] == pytest.approx(final.starts[first] + media.LEAD, abs=0.01) and first < 3
+    story_first = next(i for i, s in enumerate(v["scenes"]) if s["line"] and i >= 3)
+    assert pytest.approx(final.starts[story_first] + media.LEAD + 2.0, abs=0.01) in starts
     assert fake_media.get("punches") and all(p[0][2] == 1.0 for p in fake_media["punches"])  # hızlı kesme
     assert all(s["lip_status"] == "" for s in v["scenes"])
     framings = fake_media["framings"]

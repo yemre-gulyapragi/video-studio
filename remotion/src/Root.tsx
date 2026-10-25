@@ -8,7 +8,7 @@ export const RemotionRoot = () => {
       <Composition
         id="Acilis"
         component={Intro}
-        durationInFrames={84}
+        durationInFrames={72}
         fps={24}
         width={1920}
         height={1080}
