@@ -122,6 +122,8 @@ export type SceneFields = {
   tag: string;
   /** Hazır senaryodaki beden hareketi (İngilizce); video istemine girer. */
   motion: string;
+  /** Hazır senaryodaki ses efekti adı (ör. "gasp"); çekim başında çalar. */
+  sfx: string;
 };
 
 export type Scene = SceneFields & {

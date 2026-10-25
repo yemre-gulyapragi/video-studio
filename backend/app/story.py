@@ -416,6 +416,7 @@ def replace_scenes(session: Session, video: Video, wf: Workflow, scenes: list[di
                 shot=raw.get("shot") if raw.get("shot") in ("genis", "orta", "yakin") else "",
                 tag=str(raw.get("tag", "")).strip()[:60],
                 motion=str(raw.get("motion", "")).strip(),
+                sfx=str(raw.get("sfx", "")).strip(),
             )
         )
     session.flush()

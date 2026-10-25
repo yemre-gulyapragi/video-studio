@@ -21,7 +21,7 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import cards, comfy, comfy_process, gpu, lips, ltx_gen, media, options, power, subtitles, video_gen, voice
+from app import cards, comfy, comfy_process, gpu, lips, ltx_gen, media, options, power, sfx, subtitles, video_gen, voice
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
@@ -479,7 +479,10 @@ class Job:
             burn_cues += subtitles.cues(words, 3, 16 if vertical else 24, scene_end)
             # Kutu altyazı: örnek kanaldaki gibi tek satırlık kısa gruplar ("TOO LONG TOO LONG").
             line_cues += subtitles.cues(words, 4, 14 if vertical else 20, scene_end)
-        media.build_voice_track(voice_parts, total, work / "ses_izi.wav", work)
+        effects = [(path, slot.start + sfx.SFX_OFFSET) for s, slot in zip(scenes, slots)
+                   if s.sfx and (path := sfx.path_for(s.sfx))]
+        media.build_voice_track(voice_parts, total, work / "ses_izi.wav", work,
+                                effects, _float(settings["sfx_volume"], 0.5))
 
         srt_text = subtitles.srt(srt_cues)
         ass = None

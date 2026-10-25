@@ -43,6 +43,7 @@ class SceneIn(BaseModel):
     shot: str = ""
     tag: str = ""
     motion: str = ""
+    sfx: str = ""
 
 
 class StoryIn(BaseModel):

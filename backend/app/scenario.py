@@ -1,13 +1,14 @@
 """Hazır senaryo içe aktarma: ayrı bir senaristin (Claude) yazdığı JSON, Gemini'ye gitmeden sahnelere dönüşür.
 
 Biçim Masaüstü\\senarist_paketi\\SENARIST_BILGI.md'de: title, summary, teaser, vocabulary, youtube ve
-shots (setting, speaker, line, description, motion, emotion, image new|same, shot wide|medium|close).
+shots (setting, speaker, line, description, motion, emotion, image new|same, shot wide|medium|close,
+isteğe bağlı sfx: app/sfx.py NAMES'teki ses efekti adı).
 """
 
 import json
 import re
 
-from app import options
+from app import options, sfx
 
 IMAGE = {"new": "yeni", "same": "onceki"}
 SHOT = {"wide": "genis", "medium": "orta", "close": "yakin"}
@@ -87,6 +88,7 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
                 "image": "yeni" if i == 1 else IMAGE.get(str(shot.get("image", "")).strip().lower(), "yeni"),
                 "shot": SHOT.get(size, ""),
                 "motion": motion,
+                "sfx": sfx.normalize(shot.get("sfx")) if sfx.known(shot.get("sfx")) else "",
             }
         )
     if problems:
@@ -219,6 +221,11 @@ def check(text: str, target_shots: int = 0) -> dict:
         uses = len(re.findall(rf"\b{re.escape(word)}", all_text)) if word else MIN_VOCAB_USES
         if uses < MIN_VOCAB_USES:
             problems.append(f'Vocabulary word "{word}" is used {uses} times in lines; use it at least {MIN_VOCAB_USES} times.')
+
+    for n, s in enumerate(shots, 1):
+        name = str(s.get("sfx") or "").strip()
+        if name and not sfx.known(name):
+            problems.append(f'Shot {n}: unknown sfx "{name}". Use one of: {", ".join(sfx.NAMES)} (or leave it out).')
 
     exact: dict[str, set[str]] = {}
     for s in shots:

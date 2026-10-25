@@ -26,6 +26,7 @@ const EMPTY_SCENE: SceneFields = {
   shot: "",
   tag: "",
   motion: "",
+  sfx: "",
 };
 
 const toDraft = (video: Video): Draft => ({
@@ -44,6 +45,7 @@ const toDraft = (video: Video): Draft => ({
     shot: s.shot,
     tag: s.tag,
     motion: s.motion,
+    sfx: s.sfx,
   })),
 });
 

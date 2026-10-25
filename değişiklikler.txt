@@ -217,3 +217,14 @@ KALAN
     Görsel hatasında (Gemini / ComfyUI yanıt vermedi) 5 dk arayla en çok 6 kez yeniden dener.
     Konu yazılarak açılan (Gemini'nin hikaye yazdığı) videolar eskisi gibi onay bekler.
 [x] Yeni kod uygulama yeniden açılınca yüklenir. 57 testin hepsi geçiyor.
+
+11) 25 EKİM AKŞAM - SES EFEKTLERİ VE HIZLANDIRMA
+------------------------------------------------
+[x] Ses efektleri: hazır senaryodaki her çekime isteğe bağlı "sfx" alanı (ör. "gasp"). 24 ad:
+    laugh, giggle, gasp, cry, sigh, bark, whine, splash, applause, cheer, boing, whoosh, pop, ding, thud,
+    crash, slip, tada, footsteps, knock, doorbell, munch, slurp, rain (backend/app/sfx.py).
+    Efekt çekim başında çalar, konuşmanın üstüne kısık eklenir (Ayar: sfx_volume = 0.5).
+    Senaryo kontrolcüsü listede olmayan adı uyarır. Ses dosyası yoksa efekt sessizce atlanır.
+[x] Senarist paketine (SENARIST_BILGI.md) sfx kuralı ve altın örneğe 5 efekt eklendi.
+[ ] Sesler: scripts\sfx_indir.py Freesound'dan CC0 sesleri indirir (Freesound API anahtarı gerekir).
+[x] SageAttention + Triton (64 MB) Wan2GP ortamına kuruldu; LTX'te denenmedi henüz.

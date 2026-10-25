@@ -341,21 +341,32 @@ def to_voice_pcm(src: Path, dst: Path) -> None:
     run(["-i", str(src), "-ac", "1", "-ar", str(VOICE_RATE), "-sample_fmt", "s16", str(dst)])
 
 
-def build_voice_track(parts: list[tuple[Path, float]], total: float, out: Path, work: Path) -> None:
-    """Replikleri sahne başlangıçlarına yerleştirip tek mono iz yazar (24 kHz, 16 bit)."""
+def _pcm(path: Path, work: Path, name: str) -> array.array:
+    with wave.open(str(path), "rb") as w:
+        ok = (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, VOICE_RATE)
+    if not ok:
+        converted = work / f"pcm_{name}.wav"
+        to_voice_pcm(path, converted)
+        path = converted
+    with wave.open(str(path), "rb") as w:
+        return array.array("h", w.readframes(w.getnframes()))
+
+
+def build_voice_track(parts: list[tuple[Path, float]], total: float, out: Path, work: Path,
+                      effects: list[tuple[Path, float]] = (), effect_volume: float = 0.5) -> None:
+    """Replikleri sahne başlangıçlarına yerleştirip tek mono iz yazar (24 kHz, 16 bit).
+    effects: ses efektleri (dosya, başlangıç); effect_volume ile kısılıp konuşmanın üstüne eklenir."""
     samples = array.array("h", bytes(int(total * VOICE_RATE) * 2))
     for n, (path, start) in enumerate(parts):
-        with wave.open(str(path), "rb") as w:
-            ok = (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, VOICE_RATE)
-        if not ok:
-            converted = work / f"pcm_{n}.wav"
-            to_voice_pcm(path, converted)
-            path = converted
-        with wave.open(str(path), "rb") as w:
-            data = array.array("h", w.readframes(w.getnframes()))
+        data = _pcm(path, work, str(n))
         offset = int(start * VOICE_RATE)
         end = min(offset + len(data), len(samples))
         samples[offset:end] = data[: end - offset]
+    for n, (path, start) in enumerate(effects):
+        data = _pcm(path, work, f"sfx_{n}")
+        offset = int(start * VOICE_RATE)
+        for i in range(min(len(data), len(samples) - offset)):
+            samples[offset + i] = max(-32768, min(32767, samples[offset + i] + int(data[i] * effect_volume)))
     with wave.open(str(out), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)

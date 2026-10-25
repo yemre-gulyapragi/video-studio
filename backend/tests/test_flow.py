@@ -2006,3 +2006,70 @@ def test_autopilot_takes_scenario_video_to_queue_without_asking(tmp_path: Path, 
     v = client.get(f"/api/videos/{vid}").json()
     assert v["status"] == "kuyrukta" and v["music_approved"] and v["music_track"]
     assert client.get(f"/api/videos/{manual}").json()["status"] == "hikaye_onayi"  # yalnız hazır senaryo
+
+
+def test_scenario_sfx_is_checked_kept_and_mixed_under_the_voice(tmp_path: Path, monkeypatch, fake_gemini):
+    import array
+
+    from app import autopilot, sfx
+
+    def tone(path: Path, seconds: float, level: int) -> Path:
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(media.VOICE_RATE)
+            w.writeframes(array.array("h", [level] * int(seconds * media.VOICE_RATE)).tobytes())
+        return path
+
+    # Ses izi: efekt kısılıp konuşmanın üstüne eklenir, taşma kırpılır.
+    track = tmp_path / "iz.wav"
+    media.build_voice_track([(tone(tmp_path / "v.wav", 0.5, 1000), 0.5)], 1.5, track, tmp_path,
+                            [(tone(tmp_path / "e.wav", 1.0, 30000), 0.0)], 0.5)
+    with wave.open(str(track), "rb") as w:
+        samples = array.array("h", w.readframes(w.getnframes()))
+    rate = media.VOICE_RATE
+    assert samples[int(0.2 * rate)] == 15000 and samples[int(0.7 * rate)] == 16000 and samples[int(1.2 * rate)] == 0
+
+    monkeypatch.setattr(autopilot, "RETRY_WAIT_SECONDS", 0)
+    client.put("/api/settings", json={"values": {"video_model": "wan_hizli"}})  # önceki test LTX-2.3 seçmiş olabilir
+    lib = tmp_path / "sfx"
+    lib.mkdir()
+    tone(lib / "gasp.wav", 0.4, 8000)
+    (lib / "sfx.json").write_text(json.dumps({"gasp": {"file": "gasp.wav", "id": 1}}), encoding="utf-8")
+    monkeypatch.setattr(sfx, "SFX_DIR", lib)
+    monkeypatch.setattr(sfx, "MANIFEST", lib / "sfx.json")
+    sam, max_ = make_character("Sam"), make_character("Max")
+    wf = complete_workflow(
+        sam["id"], str(tmp_path), duration_sec=10, scene_mode="cekim", content_type="ingilizce",
+        narrator_mode="yok", character_ids=[sam["id"], max_["id"]],
+    )
+    client.post("/api/music", files={"file": ("joy.mp3", b"ID3" + b"8" * 16, "audio/mpeg")},
+                data={"title": "Neşeli", "mood": "neseli", "tempo": "orta", "genre": "ukulele"})
+    shots = [
+        {"n": n, "setting": "kitchen, morning", "speaker": "Sam" if n == 1 else "Max", "line": f"Wow {n}!",
+         "description": "They talk.", "motion": "", "emotion": "shocked", "image": "new", "shot": "medium", "sfx": fx}
+        for n, fx in ((1, "Gasp"), (2, "explosion"))
+    ]
+    script = json.dumps({"title": "Sfx", "summary": "Deneme.", "shots": shots})
+    checked = client.post("/api/videos/check-scenario", json={"workflow_id": wf["id"], "manual_story": script}).json()
+    assert any('unknown sfx "explosion"' in p for p in checked["problems"])
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "", "story_mode": "senaryo",
+                                           "manual_story": script}).json()["id"]
+    write_stories()
+    assert [s["sfx"] for s in client.get(f"/api/videos/{vid}").json()["scenes"]] == ["gasp", ""]
+
+    mixed = []
+    real = media.build_voice_track
+    monkeypatch.setattr(media, "build_voice_track",
+                        lambda parts, total, out, work, effects=(), volume=0.5: (mixed.append((effects, volume)),
+                                                                                  real(parts, total, out, work, effects, volume)))
+    for _ in range(10):
+        autopilot.tick()
+        make_images()
+        write_stories()
+        if client.get(f"/api/videos/{vid}").json()["status"] == "kuyrukta":
+            break
+    v = produce(vid, 100)
+    assert v["status"] == "tamamlandi", v["error"]
+    calls = [([(p.name, round(start, 2)) for p, start in effects], volume) for effects, volume in mixed]
+    assert ([("gasp.wav", sfx.SFX_OFFSET)], 0.5) in calls  # kuyrukta önceki testlerin videoları da olabilir
