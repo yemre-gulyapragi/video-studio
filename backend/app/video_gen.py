@@ -80,6 +80,12 @@ LTX_MOTION = """- Keep motion small and slow. Characters stay where they are in 
 WAN_MOTION = """- Natural, lively, expressive motion that fits the scene: gestures, walking a few steps, picking things up, turning the head, reacting to each other, clear facial expressions. Describe the motion concretely and in order. Characters stay in the frame and keep their look; no fast spinning, no flips, no leaving the frame.
 - Camera: follow the camera note with a smooth, motivated move (slow push-in, gentle pan or tracking); "The camera is static" if the note asks for none. Never cut to a new shot.
 """
+# LTX-2.3: büyük hareket ya da görsele uymayan istem kesmeye ve donmaya yol açıyor (25 Ekim "My ball" denemesi:
+# 2 sn donuk, ani sıçrama, yine donuk). Tek kesintisiz çekim, yerinde konuşma ve jest istenir.
+LTX23_MOTION = """- One continuous shot: no cuts, no scene change, no new objects. Everything stays exactly as in the image: who holds what, where each person, animal and object is. Never describe an object somewhere it is not in the image.
+- Characters stay in their places and act: they talk with clear mouth movement, show the emotion on the face, turn the head, gesture with hands and arms, lean, nod; the listener reacts. If the image shows a pose in the middle of a movement (running, jumping, falling), continue it smoothly for a moment and then settle; never jump to a different pose.
+- Camera: "The camera is static" or a very slow push-in.
+"""
 IMAGE_SIDE = 768  # Gemini'ye giden sahne görselinin uzun kenarı
 TEXT_RUNNER = voice.RUNNER.parent / "text_runner.py"
 TEXT_RETRIES = 2  # kareye uydurma altyazı çizilen parça en çok bu kadar kez başka tohumla yeniden üretilir
@@ -92,8 +98,8 @@ def current_model() -> str:
 
 
 def prompt_system(model: str) -> str:
-    if model == "ltx23":  # büyük model: Wan gibi canlı hareket kaldırır
-        name, rules = "LTX-2.3", WAN_MOTION
+    if model == "ltx23":
+        name, rules = "LTX-2.3", LTX23_MOTION
     else:
         name, rules = ("Wan 2.2", WAN_MOTION) if model in WAN_FAMILY else ("LTX-Video, a small model", LTX_MOTION)
     speaking = SPEAKING_TALK if model in TALKING_MODELS else SPEAKING_STILL

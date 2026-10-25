@@ -1872,8 +1872,10 @@ def test_ltx23_makes_all_moving_shots_in_one_batch_with_their_voices(tmp_path: P
         line = by_id[item["id"]]["line"]
         assert bool(item["audio"]) == bool(line)  # konuşan çekime kendi sesi, sessize ses yok
         assert item["prompt"].endswith(f'says: "{line}"') if line else "says" not in item["prompt"]
+        assert "One continuous shot, no cuts." in item["prompt"]  # LTX-2.3 kendi içinde kesme yapmasın
     assert all(s["clip_path"] and s["lip_status"] == "" for s in v["scenes"])
     assert video_gen.prompt_system("ltx23").count("LTX-2.3") and "talks the whole time" in video_gen.prompt_system("ltx23")
+    assert "no new objects" in video_gen.prompt_system("ltx23") and "walking a few steps" not in video_gen.prompt_system("ltx23")
 
 
 def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):

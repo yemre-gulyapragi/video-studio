@@ -195,3 +195,16 @@ Gece üretimi:
 [x] Çekim modunda bütün geçişler düz kesme (örnek kanal gibi; mekân değişince de yumuşak geçiş yok).
 [x] Senarist paketine kamera açısı kuralı: her yeni görselde açı değişir (arkadan omuz üstü, yandan, önden yakın,
     kalabalık geniş plan, alttan).
+[x] "My ball" uygulama denemesi (ltx_uygulama_testi_my_ball.mp4): LTX klibin ortasında kendi kendine kesme yaptı
+    (2 sn donuk, ani sıçrama, yine donuk). Düzeltme: LTX-2.3'e ayrı hareket kuralı (tek kesintisiz çekim,
+    yeni nesne yok, karakter yerinde konuşur ve jest yapar, kamera sabit ya da çok yavaş yaklaşır);
+    her isteme "One continuous shot, no cuts." eklenir. 56 testin hepsi geçiyor.
+
+KALAN
+-----
+[ ] 30 sn deneme (LTX-2.3 ile, düzeltmeden sonra) - ayrıca yapılacak.
+[ ] SEN: ilk gerçek video senaryosu (Claude'a senarist paketiyle yazdır) -> "Puddlebys Slow English (A2)"
+    > Yeni Video > Hazır senaryo > kontrol et > onaylar > akşam "Üretimi başlat" (~8-8,5 saat).
+[ ] SEN: YouTube'a yüklerken "değiştirilmiş / sentetik içerik" kutusunu işaretle.
+[ ] SEN: ilk videoda arka plan müziğini kulakla kontrol et (konuşmayı bastırıyorsa söyle, seviye düşürülür).
+[ ] Video Studio açıksa kapat, kısayoldan yeniden aç (yeni kod ancak böyle yüklenir).

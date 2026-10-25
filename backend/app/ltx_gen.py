@@ -39,7 +39,8 @@ def size_for(aspect: str) -> tuple[int, int]:
 def prompt_with_line(prompt: str, line: str) -> str:
     """LTX konuşmayı tırnak içindeki replikten de okur; replik istemin sonuna eklenir."""
     line = line.strip().replace('"', "'")
-    return f'{prompt.strip()} The speaking character says: "{line}"' if line else prompt.strip()
+    prompt = f"{prompt.strip()} One continuous shot, no cuts."
+    return f'{prompt} The speaking character says: "{line}"' if line else prompt
 
 
 def padded_voice(audio: Path, seconds: float, out: Path) -> Path:
