@@ -155,7 +155,7 @@ export default function ApiSettingsPage() {
         {(s) => (
           <>
             <Card className="flex flex-col gap-4">
-              <Field label="Gemini API anahtarı" hint="Hikaye ve senaryo için. Yalnızca bu bilgisayarda saklanır.">
+              <Field label="Gemini API anahtarı" hint="Görsel / video istemleri, müzik ve hikaye için. Yalnızca bu bilgisayarda saklanır.">
                 <SecretInput s={s} name="gemini_api_key" placeholder="Google AI Studio anahtarı" />
               </Field>
               <div className="grid grid-cols-2 gap-4">
@@ -170,6 +170,23 @@ export default function ApiSettingsPage() {
                   />
                 </Field>
               </div>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="Yapay zeka sağlayıcısı" hint="OmniRoute: önce yerel yönlendirici denenir, kapalıysa doğrudan Gemini.">
+                  <select className="input" value={s.values.llm_provider ?? "omniroute"} onChange={(e) => s.set("llm_provider", e.target.value)}>
+                    <option value="omniroute">OmniRoute + Gemini yedek</option>
+                    <option value="gemini">Yalnız Gemini</option>
+                  </select>
+                </Field>
+                <Field label="OmniRoute adresi" hint="Panel: http://localhost:20128">
+                  <input className="input" value={s.values.omniroute_url ?? ""} onChange={(e) => s.set("omniroute_url", e.target.value)} />
+                </Field>
+              </div>
+              <Field label="OmniRoute modelleri" hint="Virgülle, sırayla denenir. Ör. gemini/gemini-flash-lite-latest, groq/llama-3.3-70b-versatile">
+                <input className="input" value={s.values.omniroute_models ?? ""} onChange={(e) => s.set("omniroute_models", e.target.value)} />
+              </Field>
+              <Field label="OmniRoute API anahtarı" hint="Yerelde gerekmez; OmniRoute'ta anahtar zorunlu yapılırsa buraya.">
+                <SecretInput s={s} name="omniroute_api_key" placeholder="İsteğe bağlı" />
+              </Field>
               <Field label="ComfyUI adresi" hint="Yerel görsel ve video motoru. Uygulama gerektiğinde kendisi açar.">
                 <input className="input" value={s.values.comfyui_url ?? ""} onChange={(e) => s.set("comfyui_url", e.target.value)} />
               </Field>
@@ -184,11 +201,21 @@ export default function ApiSettingsPage() {
                   <input
                     className="input h-10 p-1"
                     type="color"
-                    value={s.values.brand_color || "#2F5FD0"}
+                    value={s.values.brand_color || "#7B1FE8"}
                     onChange={(e) => s.set("brand_color", e.target.value)}
                   />
                 </Field>
               </div>
+              <Field label="Hızlı kesme (saniye)" hint="Çekim çekim modunda her klip bu aralıkla geniş / yakın / orta plana kesilir. 0: kapalı.">
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={s.values.fast_cut_seconds ?? "1.8"}
+                  onChange={(e) => s.set("fast_cut_seconds", e.target.value)}
+                />
+              </Field>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="Görsel kalitesi" hint="Hızlı: 8 adım, laptopta görsel başı ~10-20 sn. Kaliteli: 28 adım, ~1 dk.">
                   <select className="input" value={s.values.image_quality ?? "hizli"} onChange={(e) => s.set("image_quality", e.target.value)}>

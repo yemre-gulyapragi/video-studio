@@ -345,7 +345,7 @@ def write_prompts(video_id: int) -> None:
                 for s in scenes
             ],
         }
-        key, models = settings["gemini_api_key"], [settings["gemini_model"], settings["gemini_fallback_model"]]
+        key, models = gemini.credentials(settings)
         model = settings["video_model"] if settings["video_model"] in MODELS else "wan_hizli"
         ids = [s.id for s in scenes]
     schema = {

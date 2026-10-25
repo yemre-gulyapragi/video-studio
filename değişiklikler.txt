@@ -1,0 +1,173 @@
+VIDEO STUDIO - DEĞİŞİKLİKLER VE KALAN İŞLER
+===========================================
+Hazırlanma: 20 Ekim 2026 (19 Ekim'de konuşulan ve yapılan her şey)
+
+
+1) VERİLEN KARARLAR
+-------------------
+- Yeni donanım alınmayacak, bulut (RunPod) kullanılmayacak, ek ücret yok.
+  Her şey bu laptopta çalışacak: RTX 4050 6 GB ekran kartı + 16 GB RAM.
+- Ticari kullanım şartı kalktı (ticari amaç yok). Modeller kaliteye göre seçilecek.
+- Üretim yavaş olabilir; önemli olan kalite.
+- Video modeli: LTX-Video 2B yerine Wan 2.2 TI2V 5B (GGUF Q8). Hareket kalitesi
+  belirgin daha iyi. LTX ayarlardan seçilebilir halde yedek olarak kalıyor.
+- Bu donanıma sığmadığı için yapılmayacaklar: Wan 14B, InfiniteTalk (konuşan
+  karakter modeli). İkisi de en az 32 GB RAM istiyor.
+
+
+2) KODDA YAPILAN DEĞİŞİKLİKLER (henüz kaydedilmedi / commit yok)
+----------------------------------------------------------------
+a) Görüntü akıcılığı (backend/app/media.py)
+   - Bütün hat 24 kare/sn. Önceden 30'du; video modeli 24 ürettiği için her 4
+     karede bir kare tekrarlanıyor, görüntü takılıyordu.
+   - Kamera hareketi (yakınlaşma / kaydırma) artık yumuşak başlayıp yumuşak
+     bitiyor. Önceden sabit hızla başlayıp aniden duruyordu.
+   - Yakınlaşma miktarı sahne süresine göre ayarlanıyor (kısa sahnede telaşlı,
+     uzun sahnede durgun olmasın diye).
+   - Sahne geçişleri: aynı mekânda geçen sahneler arası düz kesme, mekân
+     değişince yumuşak geçiş. Önceden her geçiş aynı yumuşak geçişti.
+
+b) Yeni video modeli Wan 2.2 (backend/app/video_gen.py, comfy.py, comfy_process.py, worker.py)
+   - Wan 2.2 için ComfyUI iş akışı yazıldı.
+   - Wan'a özel video istemi: daha serbest ve canlı hareket (yürüme, el kol
+     hareketi, tepki). LTX'teki "koşma, dönme, eğilme yasak" kuralları Wan'da yok.
+   - Uzun sahneler 5 saniyelik parçalar halinde üretilip birleştiriliyor.
+   - Seçili model kurulu değilse üretim anlaşılır bir hata mesajıyla duruyor.
+
+c) Ayarlar ekranı (frontend)
+   - API / Motor Ayarları'na "Video modeli" seçeneği eklendi:
+     Wan 2.2 5B (kaliteli, yavaş) - varsayılan / LTX-Video 2B (hızlı).
+   - Motor durumu listesine "Wan 2.2" kontrolü eklendi.
+
+d) Kurulum betiği (scripts/comfyui_kur.py)
+   - Wan 2.2 modeli, metin kodlayıcısı, VAE'si ve GGUF eklentisi de kuruluyor.
+
+e) Bulut (cloud/video_job.py)
+   - Bulut ertelendiği için orada LTX kullanılacak şekilde sabitlendi
+     (bulut imajında Wan yok, hata vermesin diye).
+
+f) Testler
+   - 42 testin hepsi geçiyor. Yeni Wan ve geçiş kuralları için test eklendi.
+
+
+3) 20 EKİM'DE YAPILANLAR
+------------------------
+[x] 1. Model indirmeleri tamamlandı, SHA256 parmak izleri doğrulandı (dosyalar sağlam).
+       Yarım dosya artık "kurulu" sayılmıyor (boyut kontrolü eklendi).
+[x] 2. Deneme yapıldı: eski videonun 1. sahnesi, aynı istemle Wan ile üretildi.
+       Sonuç: masaüstündeki karsilastirma_LTX_Wan.mp4 (solda eski, sağda yeni).
+       - Süre: 5 sn'lik klip 20 dk 20 sn (1280x704, 20 adım)
+       - Ekran kartı %99 çalışıyor, RAM'de ~1 GB boş kalıyor: sığıyor.
+       - Kalite: Wan'da karakterler tam boy ve net, bozulma yok, uydurma yazı yok.
+         Eski LTX klibinde kareye anlamsız yazı çizilmiş, karakterler kırpık.
+[x] 3. Çözünürlük 1280x704'te kaldı. Süre tahmini Wan'a göre güncellendi:
+         30 sn video ~1 sa 15 dk · 60 sn ~2 sa 15 dk · 10 dk ~20 saat (karma mod)
+[x] 4. Değişiklikler git'e kaydedildi (commit dcd5680). 42 testin hepsi geçiyor.
+[x] 5. Arayüz yeniden derlendi ("Video modeli" seçeneği görünsün diye).
+[ ] 6. Uçtan uca deneme videosu -> SEN yapacaksın (aşağıdaki 5. bölüm).
+[ ] 7. Sonraya: göz kırpma, anime ağzında ağız şekilleri (visem),
+       Wan hızlandırma LoRA'ları (4-8 adım, süreyi 3-5 kat kısaltabilir).
+
+
+4) SONRAYA KALANLAR (acil değil, bu donanımda denenebilir)
+----------------------------------------------------------
+- FLUX.1 Kontext ile sahne görseli: karakter tutarlılığı daha iyi.
+- Ara kare ekleme (24 -> 48 kare/sn) ve video netleştirme/büyütme.
+- Kamera sahnelerinde derinlik etkisi (ön plan ile arka plan farklı hızda kayar).
+
+
+5) SENİN YAPACAKLARIN - UÇTAN UCA DENEME
+----------------------------------------
+Hazır olanlar: Gemini anahtarı girili, "The Puddlebys" workflow'u, 5 karakter
+(hepsinin sesi var) ve 24 müzik parçası mevcut.
+
+ 1. Video Studio açıksa KAPAT, masaüstü kısayolundan yeniden aç
+    (yeni kod ancak böyle yüklenir). Eski ekran görürsen Ctrl+Shift+R.
+ 2. API / Motor Ayarları: "Wan 2.2" yanında yeşil tik olsun,
+    "Video modeli" = "Wan 2.2 5B (kaliteli, yavaş)" seçili olsun.
+ 3. Dashboard > "The Puddlebys" > Yeni Video. Kısa ve basit bir konu yaz.
+ 4. Onay 1 (hikaye): oku, gerekirse düzelt, onayla.
+ 5. Onay 2 (storyboard): görsellere bak; kötü olanı "yeniden üret". Onayla.
+ 6. Müzik: öneriyi onayla.
+ 7. Kontrol ekranı: tahmini süre ~1 saat 15 dk görünmeli. "Üretimi Başlat".
+ 8. Laptop şarjda ve havadar olsun; üretim sırasında oyun vb. açma.
+ 9. Bitince çıktı klasörüne bak (C:\Users\EXCALIBUR\Desktop\ytvideolarçocuk).
+    Özellikle kontrol et:
+      - Video sahnelerinde hareket doğal mı, karakterler bozuluyor mu?
+      - Konuşan sahnelerde dudak senkronu oturuyor mu?
+      - Kamera sahnelerinde yakınlaşma yumuşak mı, takılma var mı?
+      - Geçişler: aynı odada düz kesme, mekân değişince yumuşak geçiş.
+10. Bir sorun olursa: hata mesajının ekran görüntüsü + hangi sahne olduğunu
+    bana yaz. Kuyruk ekranında iş "hata" olursa data\comfyui.log dosyasını da getir.
+
+Genel:
+- Wan yavaş olduğu için sahne modu "Karma" kalsın (bütün sahneler video olursa
+  süre ikiye katlanır).
+- Acele bir iş olursa Ayarlar'dan "LTX-Video 2B (hızlı)" seçilebilir.
+
+
+6) 24 EKİM - SON KURULUM GÜNÜ
+-----------------------------
+Karar: Yol A (Wan 2.2 hızlı animasyon), dudak senkronu yok, çekimlerin yarısı hareketli.
+[x] FastWan hızlandırıcı eklentisi indirildi (SHA256 doğru). 5 sn'lik çekim ~5 dk (eskiden 20 dk).
+[x] Deneme: Video 3, sahne 5 ve 8. Karakterler konuşur gibi ağız, el ve baş hareketi yapıyor, bozulma yok.
+[x] MuseTalk çizgi film yüzünde ağzı bozuyordu (bulanık, insan ağzı) -> hızlı animasyonda kapalı.
+[x] Ayarlar > Video modeli: "Wan 2.2 5B hızlı animasyon (önerilen)" varsayılan oldu.
+[x] Çekim modunda çekimlerin yarısı hareketli (önce konuşan ve hareketi yazılı olanlar);
+    onay ekranında her çekimde video / kamera hareketi elle değiştirilebilir.
+[x] "Yeni Video" > "Hazır senaryo yapıştır (JSON)": Claude'un senaryosu Gemini'siz yüklenir.
+    Kadraj, hareket, açılış kancası, kelime listesi ve YouTube metni senaryodan alınır.
+[x] 52 testin hepsi geçiyor, commit 70d0f0a.
+[ ] 2 dk'lık uçtan uca deneme (SEN: senaryo yükle, onayla, üretimi başlat).
+[ ] Yol B (LTX-2.3, gerçek dudak senkronu): indirme arka planda (~35 GB). Bitince tek deneme;
+    Wan2GP Python kurulumu için onayın gerekiyor.
+
+Süre (10 dk video, 120 çekim, yarısı hareketli): ~7 saat.
+  Görseller ~1 sa 20 dk + ses ~15 dk + 60 hareketli çekim ~5 sa + birleştirme ~10 dk.
+Masaüstündeki örnekler: yolA_dudaksiz_1.mp4, yolA_dudaksiz_2.mp4 (seçilen hal).
+
+7) 24 EKİM AKŞAM - WORKFLOW TEMİZLİĞİ VE 10 SN DENEME
+------------------------------------------------------
+[x] Workflow'lar: yalnızca "Puddlebys Slow English (A2)" (10 dk) ve "Deneme - 10 sn" kaldı.
+    Eski workflow'lar ve videoları silindi (masaüstündeki çıktı klasörleri duruyor).
+[x] Süre seçeneklerine "10 sn" eklendi.
+[x] Hata düzeltildi: hazır senaryoyla yüklenen video "Hikaye modu eksik" deyip üretime başlamıyordu.
+[x] Gemini Flash yoğunlukta yanıt vermiyordu (istem başına ~9 dk boşa bekleme);
+    artık zaman aşımında hemen Flash-Lite'a geçiyor.
+[x] Video sayfasına "Videoyu sil" butonu eklendi.
+[x] 10 sn deneme: senaryo yükleme -> görseller -> ses -> altyazı -> hareketli klip -> birleştirme, baştan sona çalıştı.
+    Görseller ~14 dk (Gemini beklemesi dahil), üretim ~8 dk. Masaüstü: deneme_10sn.mp4
+    Commit caf2b7e, 52 testin hepsi geçiyor.
+
+8) 25 EKİM - EKLENTİLER VE ÖRNEK KANAL (DG SLOW ENGLISH) TARZI
+---------------------------------------------------------------
+Eklentiler:
+[x] claude-code-setup ve Superpowers (Claude eklentisi, proje kapsamı).
+[x] Remotion (remotion/ klasörü, ~285 MB) + Claude Remotion becerileri (.claude/skills).
+[x] yt-dlp: DG Slow English'in en çok izlenen 7 videosunun altyazısı ve kapağı data/ornek_kanal'da.
+[x] OmniRoute (yerel yapay zeka yönlendiricisi, http://localhost:20128, şifre ~/.omniroute/PANEL_SIFRESI.txt).
+    Yalnız bu bilgisayardan erişilir. Gemini anahtarı içinde tanımlı. Uygulama açılınca kendisi başlar.
+    Sıra: OmniRoute Flash-Lite -> OmniRoute Flash -> doğrudan Gemini Flash-Lite -> Flash.
+    Ölçüm: resimli istekte Flash 257 sn, Flash-Lite 6,5 sn; uygulamadan OmniRoute ile 4,9 sn.
+
+Video:
+[x] Hızlı kesme: çekim çekim modunda her klip ~1,8 sn'de bir geniş / yakın / orta plana kesilir
+    (aynı görüntüden kırpma, ek görsel yok). Ayarlar: API / Motor Ayarları > "Hızlı kesme (saniye)", 0 = kapalı.
+[x] Kutu altyazı: BÜYÜK HARF, mor kutu (kanal rengi #7B1FE8), tek satırda en fazla 4 kısa kelime.
+[x] Remotion kartları: açılış ("Slow English" + başlık), "Words in this video" (senaryodaki kelime listesi),
+    kapanış ("Great job! SUBSCRIBE"). Altında videonun müziği kısık çalar; .srt kartlar kadar kayar.
+    Remotion hata verirse video kartsız teslim edilir. Ayarlar > kartları aç / kapat.
+[x] Hazır senaryoda youtube.thumbnail_text kapak yazısı olarak kullanılır.
+
+Senaryo:
+[x] Senarist paketi yeniden yazıldı (Masaüstü\senarist_paketi\SENARIST_BILGI.md; eskisi _eski_24ekim.md):
+    örnek kanal ölçümleri, 2-5 kelimelik replikler, ünlem/tekrar, abartılı duygu, mini hikaye iskeleti,
+    başlık ve kapak kalıbı, 24 çekimlik altın örnek, tarz listesi, işe yarayanlar, yapma listesi,
+    iki adımda yazdırma istemleri.
+[x] Senaryo kontrolcüsü: Yeni Video > Hazır senaryo > "Senaryoyu kontrol et". Uzun replik, az tekrar,
+    karede 3+ karakter, 12 çekim duygusuz, art arda 4+ "same", az kullanılan kelime, farklı yazılmış mekân,
+    çekim sayısı. "Düzeltme metnini kopyala" ile Claude'a geri yapıştırılır.
+
+Gece üretimi:
+[x] Prizdeyken kapak kapanınca hiçbir şey yapmaz (pilde uyur). Windows Update 1 Kasım'a kadar duraklatıldı.
+[x] Kuyruk bitince bilgisayar kapanır (Ayarlar'dan değiştirilebilir).

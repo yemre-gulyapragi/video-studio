@@ -7,20 +7,28 @@ from app.models import Setting
 
 router = APIRouter(prefix="/api/settings", tags=["ayarlar"])
 
-SECRET_KEYS = {"gemini_api_key", "runpod_api_key", "telegram_bot_token"}
+SECRET_KEYS = {"gemini_api_key", "omniroute_api_key", "runpod_api_key", "telegram_bot_token"}
 
 DEFAULTS = {
     "gemini_api_key": "",
-    "gemini_model": "gemini-flash-latest",
-    "gemini_fallback_model": "gemini-flash-lite-latest",
+    # Flash-Lite önde: resimli istemde ~6 sn; Flash yoğunlukta 2-4 dk bekletiyor (25 Ekim ölçümü).
+    "gemini_model": "gemini-flash-lite-latest",
+    "gemini_fallback_model": "gemini-flash-latest",
+    # omniroute: yerel yönlendirici (localhost:20128) önce denenir, kapalıysa doğrudan Gemini | gemini: yalnız Gemini
+    "llm_provider": "omniroute",
+    "omniroute_url": "http://127.0.0.1:20128/v1",
+    "omniroute_api_key": "",
+    "omniroute_models": "gemini/gemini-flash-lite-latest, gemini/gemini-flash-latest",
     "comfyui_url": "http://127.0.0.1:8188",
     "image_model": "flux",  # flux (FLUX.1 Kontext, karakter tutarlı) | sdxl (SDXL + IP-Adapter, hızlı)
     "image_quality": "hizli",  # hizli (SDXL-Lightning 8 adım) | kaliteli (28 adım)
     "ipadapter_weight": "0.5",
     "video_model": "wan_hizli",  # wan_hizli (Wan 2.2 5B + FastWan, 4 adım) | wan (20 adım, yavaş) | ltx (LTX-Video 2B)
     "voice_exaggeration": "0.5",  # Chatterbox duygu yoğunluğu; sahne duygusuna göre ±0.15 oynar
-    "music_volume": "0.25",
-    "brand_color": "#2F5FD0",  # kanal rengi: kutu altyazı, rozet, kapak  # konuşma yokken müziğin seviyesi; konuşmada ayrıca kısılır
+    "music_volume": "0.25",  # konuşma yokken müziğin seviyesi; konuşmada ayrıca kısılır
+    "brand_color": "#7B1FE8",  # kanal rengi (mor, örnek kanal gibi): kutu altyazı, rozet, kapak
+    "fast_cut_seconds": "1.8",
+    "intro_cards": "true",  # İngilizce öğrenme videosuna açılış, kelime ve kapanış kartı (Remotion)  # çekim çekim modunda klip bu aralıkla geniş/yakın/orta kırpılır; 0: kapalı
     "runpod_api_key": "",
     "runpod_endpoint_id": "",
     "runpod_hourly_usd": "0.69",  # tahmin ve fatura; RunPod fiyatı değişince buradan güncellenir

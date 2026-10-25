@@ -1,0 +1,19 @@
+{
+  "name": "videostudio-remotion",
+  "private": true,
+  "description": "Kelime kartı, açılış ve kapanış kartları (Remotion ile mp4)",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.538",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.538"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}

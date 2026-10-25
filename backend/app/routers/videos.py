@@ -170,6 +170,27 @@ def create_video(data: VideoIn, session: Session = Depends(get_session)):
     return serialize(session, v, with_scenes=True)
 
 
+class ScenarioCheckIn(BaseModel):
+    workflow_id: int
+    manual_story: str
+
+
+@router.post("/check-scenario")
+def check_scenario(data: ScenarioCheckIn, session: Session = Depends(get_session)):
+    """Hazır senaryonun tarz kurallarına uyup uymadığı (uyarı listesi + Claude'a düzeltme istemi)."""
+    wf = session.get(Workflow, data.workflow_id)
+    if not wf:
+        raise HTTPException(404, "Workflow bulunamadı")
+    result = scenario.check(data.manual_story, story.scene_count(wf) if wf.scene_mode == "cekim" else 0)
+    try:
+        scenario.parse(data.manual_story, story.speaker_options(session, wf))
+    except scenario.ScenarioError as exc:
+        if str(exc) not in result["problems"]:  # bozuk JSON iki yerden de aynı hatayı verir
+            result["problems"].insert(0, str(exc))
+            result["fix_prompt"] = scenario.fix_prompt(result["problems"])
+    return result
+
+
 @router.post("/bulk")
 def create_bulk(data: BulkIn, session: Session = Depends(get_session)):
     wf = session.get(Workflow, data.workflow_id)

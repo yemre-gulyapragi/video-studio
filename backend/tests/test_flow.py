@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
 from app import (
-    cloud, comfy, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, validation, video_gen,
+    cards, cloud, comfy, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, validation, video_gen,
     voice, worker,
 )
 from app.db import UPLOAD_DIR, engine, init_db
@@ -22,6 +22,7 @@ from app.main import app
 
 init_db()
 client = TestClient(app)
+REAL_PUNCH_CUTS = media.punch_cuts  # fake_media taklit eder; gerçek FFmpeg testi için
 REAL_MAKE_CLIP = video_gen.make_clip  # fake_ltx her testte taklidiyle değiştirir
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
@@ -167,6 +168,14 @@ def fake_media(monkeypatch):
         lambda image, out, framing, w, h: (state.setdefault("crops", []).append(framing), out.write_bytes(b"png")),
     )
     monkeypatch.setattr(media, "thumbnail", lambda image, out, *a, **k: (state.setdefault("thumbs", []).append(a), out.write_bytes(b"jpg")))
+
+    def punch_cuts(clip, out, plan, *a):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(clip.read_bytes())
+        state.setdefault("punches", []).append(plan)
+
+    monkeypatch.setattr(media, "punch_cuts", punch_cuts)
+    monkeypatch.setattr(cards, "installed", lambda: False)  # testler gerçek Remotion'u açmaz
     return state
 
 
@@ -1576,7 +1585,7 @@ def test_power_status_has_battery_fields():
     
 
 def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
-    tmp_path: Path, fake_gemini, fake_comfy, fake_media
+    tmp_path: Path, fake_gemini, fake_comfy, fake_media, monkeypatch
 ):
     """Çekim çekim modu, 5 dk: 60 çekim iki bölümde yazılır, başa 3 çekimlik kanca eklenir; görseli paylaşan
     çekimler ayrıca çizilmez, kaynağın görseli kopyalanır; üretimde dudak yok, kutu altyazı ve rozet var."""
@@ -1615,8 +1624,24 @@ def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
     client.post(f"/api/videos/{vid}/approve-storyboard")
     client.post(f"/api/videos/{vid}/music", files={"file": ("m.wav", WAV, "audio/wav")})
     client.post(f"/api/videos/{vid}/start")
+    rendered = []
+    monkeypatch.setattr(cards, "installed", lambda: True)
+    monkeypatch.setattr(cards, "render", lambda card, props, out: (rendered.append(card), out.parent.mkdir(
+        parents=True, exist_ok=True), out.write_bytes(b"kart")))
+    monkeypatch.setattr(cards, "wrap", lambda final, out, before, after, *a: out.write_bytes(b"kartli"))
+    monkeypatch.setattr(media, "probe_duration", lambda p: 2.0)
     v = produce(vid, 200)
     assert v["status"] == "tamamlandi", v["error"]
+    assert rendered == ["Acilis", "Kapanis"]  # yapay zeka hikayesinde kelime listesi yok
+    final = fake_media["finals"][-1]
+    assert v["duration_sec"] == pytest.approx(final.total + 4.0)
+    srt = (Path(v["output_path"]) / next(n for n in os.listdir(v["output_path"]) if n.endswith(".srt"))).read_text(
+        encoding="utf-8")
+    first = next(i for i, s in enumerate(v["scenes"]) if s["line"])
+    h, m, s = srt.split("\n")[1].split(" --> ")[0].replace(",", ".").split(":")
+    # altyazı açılış kartı (2 sn) kadar kayar
+    assert float(s) + 60 * int(m) == pytest.approx(final.starts[first] + media.LEAD + 2.0, abs=0.01)
+    assert fake_media.get("punches") and all(p[0][2] == 1.0 for p in fake_media["punches"])  # hızlı kesme
     assert all(s["lip_status"] == "" for s in v["scenes"])
     framings = fake_media["framings"]
     assert any(f.base > 1 for f in framings) and any(f.base == 1 for f in framings)
@@ -1665,13 +1690,28 @@ def test_box_subtitles_chunks_and_framing():
     words = [st.Word("Hello", 0.2, 0.5), st.Word("there!", 0.6, 1.0)]
     ass = st.ass_box([st.Cue(0.2, 1.5, words)], 1920, 1080, "#112233", "A2 LEVEL",
                      [st.Overlay(0, 2, "LATER IN THIS EPISODE...")], 10)
-    assert "&H00332211" in ass and "Hello there!" in ass and ",Badge,,0,0,0,,A2 LEVEL" in ass
+    assert "&H00332211" in ass and "HELLO THERE!" in ass and ",Badge,,0,0,0,,A2 LEVEL" in ass
     assert st.ass_color("bozuk").startswith("&H00")
     assert media.chunk_bounds(70, [False] + [i % 5 != 0 for i in range(1, 70)]) == [0, 29, 59, 70]
     assert media.chunk_bounds(10, [False] * 10) == [0, 10]
     assert media.framing_for("yakin", 0.8).base > media.framing_for("orta", 0.8).base > 1
     assert media.framing_for("genis", 0.8) == media.WIDE
     assert media.scene_cuts(["", ""], hard=True) == [False, True]
+
+
+def test_fast_cut_plan_and_render(tmp_path: Path):
+    plan = media.punch_plan(5.4, 1.8, media.PUNCH_WIDE, 0)
+    assert [p[2] for p in plan] == [1.0, 1.4, 1.2] and plan[0][0] == 0 and plan[-1][1] == 5.4
+    assert [p[2] for p in media.punch_plan(5.4, 1.8, media.PUNCH_WIDE, 1)] == [1.0, 1.2, 1.4]
+    assert media.punch_plan(2.0, 1.8, media.PUNCH_WIDE, 0) == [(0.0, 2.0, 1.0)]  # kısa klip bölünmez
+    assert media.punch_plan(5.0, 0, media.PUNCH_WIDE, 0) == [(0.0, 5.0, 1.0)]  # kapalı
+    if not media.tool():
+        pytest.skip("ffmpeg yok")
+    clip = tmp_path / "c.mp4"
+    media.run(["-f", "lavfi", "-i", "testsrc=size=320x180:rate=24", "-t", "4", "-pix_fmt", "yuv420p", str(clip)])
+    out = tmp_path / "k" / "c.mp4"
+    REAL_PUNCH_CUTS(clip, out, media.punch_plan(4.0, 1.8, media.PUNCH_WIDE, 0), 0.3, 0.34, 320, 180, tmp_path / "k")
+    assert abs(media.probe_duration(out) - 4.0) < 0.1
 
 
 def test_editing_shot_story_keeps_image_links_by_scene_id(tmp_path: Path, fake_gemini):
@@ -1722,6 +1762,62 @@ def test_gemini_skips_model_whose_daily_quota_is_gone(monkeypatch):
     assert calls[2:] == ["lite"]  # sonraki isteklerde doğrudan yedek
     with pytest.raises(gemini.GeminiError, match="kotası doldu"):
         gemini.generate_json("k", ["flash-x"], "s", "p", {})
+
+
+def test_omniroute_first_then_direct_gemini(monkeypatch):
+    settings = {"gemini_api_key": "k", "gemini_model": "lite", "gemini_fallback_model": "flash",
+                "llm_provider": "omniroute", "omniroute_url": "http://127.0.0.1:20128/v1/", "omniroute_api_key": "",
+                "omniroute_models": "gemini/lite, groq/llama"}
+    key, models = gemini.credentials(settings)
+    assert key == "k" and [str(m) for m in models] == ["omniroute:gemini/lite", "omniroute:groq/llama", "lite", "flash"]
+    assert models[0].url == "http://127.0.0.1:20128/v1"
+    assert gemini.credentials({**settings, "llm_provider": "gemini"})[1] == ["lite", "flash"]
+
+    calls: list[tuple] = []
+
+    def post(url, **kw):
+        calls.append((url, kw["json"].get("model"), kw.get("headers")))
+        if url.endswith("/chat/completions"):
+            if kw["json"]["model"] == "gemini/lite":
+                raise httpx.ConnectError("kapalı")
+            assert kw["json"]["response_format"]["json_schema"]["schema"] == {"type": "object"}
+            assert kw["json"]["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+            return httpx.Response(200, json={"choices": [{"message": {"content": '```json\n{"ok": 1}\n```'}}]})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"ok": 2}'}]}}]})
+
+    monkeypatch.setattr(gemini.httpx, "post", post)
+    monkeypatch.setattr(gemini, "sleep", lambda s: None)
+    assert gemini.generate_json(key, models, "s", "p", {"type": "object"}, images=[b"jpg"]) == ({"ok": 1}, "omniroute:groq/llama")
+    assert [c[1] for c in calls] == ["gemini/lite", "groq/llama"] and calls[1][2] == {}
+
+    # OmniRoute yanıt veremezse doğrudan Gemini; anahtar yokken yalnız OmniRoute denenir.
+    monkeypatch.setattr(gemini.httpx, "post", lambda url, **kw: post(url, **kw) if "/models/" in url
+                        else httpx.Response(500, json={"error": {"message": "hepsi düştü"}}))
+    assert gemini.generate_json(key, models, "s", "p", {}) == ({"ok": 2}, "lite")
+    assert gemini.available("", models) and not gemini.available("", ["lite"])
+    with pytest.raises(gemini.GeminiError, match="hepsi düştü"):
+        gemini.generate_json("", models, "s", "p", {})
+
+
+def test_scenario_checker_flags_style_problems():
+    from app import scenario
+
+    shots = [{"n": 1, "setting": "kitchen", "speaker": "Max", "line": "Too long! Too long!", "emotion": "worried",
+              "image": "new", "description": "Max waits."}]
+    shots += [{"n": n, "setting": "Kitchen", "speaker": "Emma", "line": "We will now go to the big store together today",
+               "emotion": "calm", "image": "same", "description": "Emma, Sam and Max sit."} for n in range(2, 15)]
+    text = json.dumps({"vocabulary": [{"word": "store"}, {"word": "backpack"}], "shots": shots})
+    problems = scenario.check(text, 40)["problems"]
+    joined = "\n".join(problems)
+    assert "Çekim sayısı 14" in joined and "Shot 2: line has 10 words" in joined
+    assert "Shot 2: 3 named characters" in joined and "Shots 2-13: 12 shots in a row" in joined
+    assert 'Shot 5: more than 3 "same"' in joined and '"backpack" is used 0 times' in joined
+    assert '"store" is used' not in joined and "kitchen / Kitchen" not in joined and "Kitchen / kitchen" in joined
+    good = json.dumps({"shots": [{"setting": "park", "speaker": "Max", "line": "Wow! Wow!", "image": "new"}]})
+    assert scenario.check(good, 1) == {"problems": [], "fix_prompt": ""}
+    assert scenario._thumbnail({"youtube": {"thumbnail_text": "What happened to Max?"}}) == "WHAT HAPPENED TO MAX?"
+    bad = scenario.check("{bozuk", 0)
+    assert "geçerli JSON değil" in bad["problems"][0] and bad["fix_prompt"].startswith("The script checker")
 
 
 def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):

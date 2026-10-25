@@ -164,7 +164,7 @@ def write_brief(video_id: int) -> None:
         scenes = list(session.exec(select(Scene).where(Scene.video_id == video.id).order_by(Scene.order)))
         tracks = library(session)
         settings = read_all(session)
-        key, models = settings["gemini_api_key"], [settings["gemini_model"], settings["gemini_fallback_model"]]
+        key, models = gemini.credentials(settings)
         prompt = _request(video, wf, scenes, tracks)
         fallback = local_brief(scenes, wf)
 
@@ -193,7 +193,8 @@ def write_brief(video_id: int) -> None:
         video.music_suggested_id = chosen.id if chosen else None
         if not (video.story_mode == "senaryo" and video.publish_text):  # hazır senaryonun YouTube metni korunur
             video.publish_text = publish_text(video, info.get("publish"))
-        video.thumbnail_text = str((info.get("publish") or {}).get("thumbnail", "")).strip().upper()[:60]
+        if not (video.story_mode == "senaryo" and video.thumbnail_text):  # senaryodaki kapak yazısı korunur
+            video.thumbnail_text = str((info.get("publish") or {}).get("thumbnail", "")).strip().upper()[:60]
         video.updated_at = now()
         session.add(video)
         session.commit()

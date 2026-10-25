@@ -127,9 +127,8 @@ def scene_prompt(style: str, action: str, setting: str, tags: list[tuple[int, st
     return compose(style, f"{len(tags)} characters side by side, {action}", [], setting), json.dumps(regions, ensure_ascii=False)
 
 
-def _gemini(session: Session) -> tuple[str, list[str]]:
-    s = read_all(session)
-    return s["gemini_api_key"], [s["gemini_model"], s["gemini_fallback_model"]]
+def _gemini(session: Session) -> tuple[str, list]:
+    return gemini.credentials(read_all(session))
 
 
 def character_tags(session: Session, characters: list[Character], fresh: dict[str, str]) -> dict[int, str]:

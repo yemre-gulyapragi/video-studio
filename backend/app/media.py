@@ -221,6 +221,51 @@ def fit_clip(segments: list[Path], out: Path, seconds: float, width: int, height
     tmp.replace(out)
 
 
+# Hızlı kesme kadrajları (klibin kendi kadrajına göre yakınlaşma). Geniş klipte üç plan, zaten yakın olanda iki.
+PUNCH_WIDE = (1.0, 1.4, 1.2)
+PUNCH_CLOSE = (1.0, 1.2)
+PUNCH_MIN = 1.2  # bundan kısa parça olmaz; kısa klip kesilmeden kalır
+
+
+def punch_plan(seconds: float, every: float, zooms: tuple[float, ...], order: int) -> list[tuple[float, float, float]]:
+    """(başlangıç, bitiş, yakınlaşma) parçaları. İlk parça hep klibin kendi kadrajı (geçişler bozulmasın);
+    sonrakiler sırayla yakın / orta. order: aynı kadraj dizisi her çekimde aynı yerde tekrarlanmasın."""
+    if every <= 0:
+        return [(0.0, seconds, 1.0)]
+    n = max(1, int(seconds / max(every, PUNCH_MIN)))
+    step = seconds / n
+    others = zooms[1:] or (1.0,)
+    plan = []
+    for k in range(n):
+        z = 1.0 if k == 0 else others[(k - 1 + order) % len(others)]
+        plan.append((round(k * step, 3), round(seconds if k == n - 1 else (k + 1) * step, 3), z))
+    return plan
+
+
+def punch_cuts(clip: Path, out: Path, plan: list[tuple[float, float, float]], fx: float, fy: float,
+               width: int, height: int, work: Path) -> None:
+    """Tek klipten hızlı kesme: aynı görüntü parça parça farklı kadrajla (geniş / yakın / orta) gösterilir.
+    Hareket ve zamanlama kesintisiz sürer; yalnızca kadraj değişir."""
+    n = len(plan)
+    graph = [f"[0:v]split={n}" + "".join(f"[a{k}]" for k in range(n))]
+    for k, (a, b, z) in enumerate(plan):
+        crop = ""
+        if z > 1.0:
+            crop = (f"crop=iw/{z}:ih/{z}:'max(0,min(in_w-out_w,{fx}*in_w-out_w/2))':"
+                    f"'max(0,min(in_h-out_h,{fy}*in_h-out_h/2))',scale={width}:{height}:flags=lanczos,")
+        graph.append(f"[a{k}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS,{crop}setsar=1[s{k}]")
+    graph.append("".join(f"[s{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0,format=yuv420p[v]")
+    work.mkdir(parents=True, exist_ok=True)
+    script = work / f"{out.stem}_kesme.txt"
+    script.write_text(";\n".join(graph), encoding="utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp.mp4")
+    run(["-i", str(clip), "-/filter_complex", script.name, "-map", "[v]", "-an", "-r", str(FPS),
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-t", f"{plan[-1][1]:.3f}", str(tmp)], cwd=work)
+    tmp.replace(out)
+    script.unlink(missing_ok=True)
+
+
 def scene_cuts(settings: list[str], hard: bool = False) -> list[bool]:
     """Aynı mekânda geçen ardışık sahneler arasında düz kesme; mekân değişince yumuşak geçiş.
     hard: çekim çekim modu; mekân yazılmamış çekimler de düz kesmeyle geçer (konuşmada her çekim değişir)."""

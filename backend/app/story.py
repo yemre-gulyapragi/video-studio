@@ -457,7 +457,7 @@ def build_long_plan(session: Session, wf: Workflow, video: Video) -> dict:
     }
 
 
-def write_long(key: str, models: list[str], plan: dict) -> tuple[dict, str]:
+def write_long(key: str, models: list, plan: dict) -> tuple[dict, str]:
     """Önce bölüm planı, sonra her bölümün çekimleri, en sonda açılış kancası (çekim çekim modunda)."""
     sizes = plan["sizes"]
     text = {"type": "string"}
@@ -513,7 +513,7 @@ def write_long(key: str, models: list[str], plan: dict) -> tuple[dict, str]:
     return result, model
 
 
-def add_teaser(key: str, models: list[str], scenes: list[dict]) -> list[dict]:
+def add_teaser(key: str, models: list, scenes: list[dict]) -> list[dict]:
     """Başa sonraki bir andan 3 çekimlik kanca ekler; kancadan sonraki ilk çekime "EARLIER THAT DAY..." yazar.
     Kanca seçilemezse hikaye kancasız kalır (iş durmaz)."""
     listing = "\n".join(
@@ -563,8 +563,7 @@ def write_story(video_id: int) -> None:
             return
         wf = session.get(Workflow, video.workflow_id)
         settings = read_all(session)
-        key = settings["gemini_api_key"]
-        models = [settings["gemini_model"], settings["gemini_fallback_model"]]
+        key, models = gemini.credentials(settings)
         imported = video.story_mode == "senaryo"
         offline = imported or (video.story_mode == "manuel" and not key)
         long = not offline and scene_count(wf) > SINGLE_CALL_LIMIT
@@ -613,6 +612,7 @@ def write_story(video_id: int) -> None:
             video.script = render_script(session, video)
             if imported:
                 video.publish_text = data.get("publish", "")
+                video.thumbnail_text = data.get("thumbnail", "")
             video.status = "hikaye_onayi"
             video.error = ""
         video.updated_at = now()

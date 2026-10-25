@@ -222,15 +222,15 @@ class Overlay:
 
 def ass_box(
     lines: list[Cue], width: int, height: int, color: str, badge: str = "", tags: list[Overlay] | None = None,
-    total: float = 0.0, font: str = "Arial Rounded MT Bold",
+    total: float = 0.0, font: str = "Arial Rounded MT Bold", language: str = "en",
 ) -> str:
-    """Öğrenme kanalı stili: replik bütün olarak, alt ortada renkli kutu içinde; köşede seviye rozeti,
-    sol üstte bölüm etiketleri."""
+    """Öğrenme kanalı stili (DG Slow English): kısa kelime grupları BÜYÜK HARFLE, alt ortada kanal renginde
+    kutu içinde; köşede seviye rozeti, sol üstte bölüm etiketleri."""
     short = min(width, height)
     vertical = height > width
     box = ass_color(color)
-    size = int(short * (0.05 if vertical else 0.058))
-    pad = round(short * 0.014, 1)
+    size = int(short * (0.065 if vertical else 0.085))
+    pad = round(short * 0.02, 1)
     margin = int(width * 0.08)
     style = (
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
@@ -251,7 +251,8 @@ def ass_box(
     )
     max_chars = 30 if vertical else 46
     events = [
-        f"Dialogue: 0,{_ts_ass(c.start)},{_ts_ass(c.end)},Default,,0,0,0,,{wrap_two_lines(_ass_text(c.text), max_chars)}"
+        f"Dialogue: 0,{_ts_ass(c.start)},{_ts_ass(c.end)},Default,,0,0,0,,"
+        f"{wrap_two_lines(_ass_text(upper_tr(c.text, language)), max_chars)}"
         for c in lines
     ]
     if badge and total:

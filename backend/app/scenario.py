@@ -99,7 +99,14 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
         "scenes": scenes,
         "teaser": teaser,
         "publish": publish_text(data),
+        "thumbnail": _thumbnail(data),
     }
+
+
+def _thumbnail(data: dict) -> str:
+    """Kapakta büyük yazan kısa merak cümlesi (ör. WHAT HAPPENED TO MAX?)."""
+    yt = data.get("youtube") if isinstance(data.get("youtube"), dict) else {}
+    return str(yt.get("thumbnail_text") or "").strip().upper()[:60]
 
 
 def publish_text(data: dict) -> str:
@@ -121,3 +128,111 @@ def publish_text(data: dict) -> str:
     if tags:
         text += "\n\nEtiketler (YouTube Studio'ya): " + ", ".join(tags)
     return text + "\n"
+
+
+# Senaryo kontrolcüsü: SENARIST_BILGI.md'deki tarz kurallarını denetler. Hata değil uyarıdır; senaryo yine
+# içe aktarılabilir. Uyarılar Claude'a geri yapıştırılıp düzelttirilir (fix_prompt).
+MAX_LINE_WORDS = 8
+IDEAL_AVG_WORDS = 5.5
+FLAT_RUN = 12  # bu kadar çekim art arda ünlemsiz, sorusuz ve duygusuz giderse tempo düşer
+FLAT_EMOTIONS = {"", "calm", "neutral", "happy", "normal", "relaxed", "content", "smiling", "friendly"}
+MAX_SAME_RUN = 3
+MIN_VOCAB_USES = 3
+MAX_SILENT_SHARE = 0.10
+MIN_REPEAT_SHARE = 0.05  # "Too long! Too long!" gibi tekrarlı replik oranı
+SHOT_TOLERANCE = 0.10
+NAMED = ("Sam", "Emma", "Max", "Ellie", "Muffin")
+
+
+def _words(line: str) -> list[str]:
+    return re.findall(r"[A-Za-z']+", line.lower())
+
+
+def _repeats(line: str, previous: str) -> bool:
+    """Replik kendi içinde bir öbeği tekrarlıyor ya da bir önceki repliği yineliyor mu."""
+    words = _words(line)
+    if words and words == _words(previous):
+        return True
+    phrases = [p for p in (_words(x) for x in re.split(r"[.!?]+", line)) if p]
+    return len(phrases) != len({tuple(p) for p in phrases}) or any(
+        len(w) > 2 and words.count(w) > 1 for w in set(words)
+    )
+
+
+def check(text: str, target_shots: int = 0) -> dict:
+    """Uyarılar ve Claude'a yapıştırılacak düzeltme istemi. JSON bozuksa tek uyarı o olur."""
+    try:
+        data = _merge_parts(text)
+    except ScenarioError as exc:
+        problems = [str(exc)]
+        return {"problems": problems, "fix_prompt": fix_prompt(problems)}
+    shots = [s for s in data.get("shots") or [] if isinstance(s, dict)]
+    problems: list[str] = []
+    if not shots:
+        problems.append('"shots" listesi yok ya da boş')
+        return {"problems": problems, "fix_prompt": fix_prompt(problems)}
+
+    if target_shots and abs(len(shots) - target_shots) > target_shots * SHOT_TOLERANCE:
+        problems.append(f"Çekim sayısı {len(shots)}; bu workflow'un süresi için yaklaşık {target_shots} olmalı.")
+
+    lines = [str(s.get("line", "")).strip() for s in shots]
+    spoken = [ln for ln in lines if ln]
+    for n, ln in enumerate(lines, 1):
+        count = len(ln.split())
+        if count > MAX_LINE_WORDS:
+            problems.append(f"Shot {n}: line has {count} words (max {MAX_LINE_WORDS}, ideal 2-5). Split or shorten it.")
+    if spoken:
+        avg = sum(len(ln.split()) for ln in spoken) / len(spoken)
+        if avg > IDEAL_AVG_WORDS:
+            problems.append(f"Average line length is {avg:.1f} words; aim for 2-5 words per line.")
+        share = sum(_repeats(ln, prev) for prev, ln in zip([""] + lines, lines) if ln) / len(spoken)
+        if share < MIN_REPEAT_SHARE:
+            problems.append(f"Only {share:.0%} of lines repeat a phrase; use more echoes like \"Too long! Too long!\".")
+
+    for n, s in enumerate(shots, 1):
+        desc = f'{s.get("description", "")} {s.get("speaker", "")}'
+        named = {c for c in NAMED if re.search(rf"\b{c}\b", desc)}
+        if len(named) > 2:
+            problems.append(f"Shot {n}: {len(named)} named characters in frame ({', '.join(sorted(named))}); max 2.")
+
+    run = 0
+    for n, (s, ln) in enumerate(zip(shots, lines), 1):
+        flat = not re.search(r"[!?]", ln) and str(s.get("emotion", "")).strip().lower() in FLAT_EMOTIONS
+        run = run + 1 if flat else 0
+        if run == FLAT_RUN:
+            problems.append(f"Shots {n - FLAT_RUN + 1}-{n}: {FLAT_RUN} shots in a row without strong emotion, "
+                            "exclamation or question. Add a reaction (shock, worry, crying, laughing).")
+
+    same = 0
+    for n, s in enumerate(shots, 1):
+        same = same + 1 if str(s.get("image", "")).strip().lower() == "same" and n > 1 else 0
+        if same == MAX_SAME_RUN + 1:
+            problems.append(f'Shot {n}: more than {MAX_SAME_RUN} "same" images in a row; set "image": "new".')
+
+    silent = sum(1 for ln in lines if not ln)
+    if silent > len(shots) * MAX_SILENT_SHARE:
+        problems.append(f"{silent} silent shots; keep at most {int(len(shots) * MAX_SILENT_SHARE)}.")
+
+    all_text = " ".join(lines).lower()
+    for v in data.get("vocabulary") or []:
+        word = str(v.get("word", "")).strip().lower() if isinstance(v, dict) else ""
+        uses = len(re.findall(rf"\b{re.escape(word)}", all_text)) if word else MIN_VOCAB_USES
+        if uses < MIN_VOCAB_USES:
+            problems.append(f'Vocabulary word "{word}" is used {uses} times in lines; use it at least {MIN_VOCAB_USES} times.')
+
+    exact: dict[str, set[str]] = {}
+    for s in shots:
+        setting = str(s.get("setting", "")).strip()
+        exact.setdefault(re.sub(r"\W+", " ", setting.lower()).strip(), set()).add(setting)
+    for variants in exact.values():
+        if len(variants) > 1:
+            problems.append("Setting text must be identical for the same place: " + " / ".join(sorted(variants)))
+
+    return {"problems": problems, "fix_prompt": fix_prompt(problems) if problems else ""}
+
+
+def fix_prompt(problems: list[str]) -> str:
+    return (
+        "The script checker found these problems. Fix only these shots and keep everything else the same. "
+        "Return the full JSON again.\n\n" + "\n".join(f"- {p}" for p in problems)
+    )

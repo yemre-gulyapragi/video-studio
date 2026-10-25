@@ -21,7 +21,7 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import comfy, comfy_process, gpu, lips, media, options, power, subtitles, video_gen, voice
+from app import cards, comfy, comfy_process, gpu, lips, media, options, power, subtitles, video_gen, voice
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
@@ -417,8 +417,8 @@ class Job:
             scene_end = slot.start + slot.length
             srt_cues += subtitles.cues(words, 7, 32 if vertical else 42, scene_end)
             burn_cues += subtitles.cues(words, 3, 16 if vertical else 24, scene_end)
-            if words:
-                line_cues.append(subtitles.Cue(words[0].start, min(words[-1].end + 0.5, scene_end), words))
+            # Kutu altyazı: örnek kanaldaki gibi tek satırlık kısa gruplar ("TOO LONG TOO LONG").
+            line_cues += subtitles.cues(words, 4, 14 if vertical else 20, scene_end)
         media.build_voice_track(voice_parts, total, work / "ses_izi.wav", work)
 
         srt_text = subtitles.srt(srt_cues)
@@ -434,16 +434,20 @@ class Job:
             tags = [subtitles.Overlay(sl.start, sl.start + sl.length, s.tag) for s, sl in zip(scenes, slots) if s.tag]
             badge = f"{wf.english_level} LEVEL" if wf.content_type == "ingilizce" else ""
             ass.write_text(
-                subtitles.ass_box(line_cues, width, height, settings["brand_color"], badge, tags, total), encoding="utf-8"
+                subtitles.ass_box(line_cues, width, height, settings["brand_color"], badge, tags, total,
+                                  language=wf.language or "en"), encoding="utf-8"
             )
 
         music_path = upload_path(v.music_path)
         if not music_path:
             raise media.MediaError("Onaylı müzik dosyası bulunamadı; müzik adımında yeniden ata")
+        clips = [UPLOAD_DIR / s.clip_path for s in scenes]
+        if shot_mode(wf):
+            clips = self.fast_cuts(wf, scenes, clips, work, width, height, _float(settings["fast_cut_seconds"], 0))
         final = work / "final.mp4"
         media.compose(
             media.Final(
-                clips=[UPLOAD_DIR / s.clip_path for s in scenes],
+                clips=clips,
                 starts=[slot.start for slot in slots],
                 total=total,
                 voice=work / "ses_izi.wav",
@@ -455,6 +459,9 @@ class Job:
             ),
             work,
         )
+        lead, extra = self.add_cards(v, wf, final, work, width, height, settings, music_path)
+        if lead:  # altyazı dosyası kartlar kadar kayar
+            srt_text = subtitles.srt([subtitles.Cue(c.start + lead, c.end + lead, c.words) for c in srt_cues])
         self.make_cover(v, wf, scenes, work, width, height, settings)
         folder = self.deliver(v, wf, scenes, work, srt_text)
 
@@ -463,12 +470,67 @@ class Job:
             if v.status != "uretiliyor":
                 return
             v.output_path = str(folder)
-            v.duration_sec = total
+            v.duration_sec = round(total + extra, 3)
             v.status = "tamamlandi"
             v.error = ""
             update_progress(v, scenes, "birlestirme")
             session.add(v)
             session.commit()
+
+    def add_cards(self, v: Video, wf: Workflow, final: Path, work: Path, width: int, height: int, settings: dict,
+                  music: Path | None) -> tuple[float, float]:
+        """İngilizce öğrenme videosuna Remotion kartları: açılış + kelime kartı başa, kapanış sona.
+        (baştaki kart süresi, toplam eklenen süre) döner. Kart yapılamazsa video kartsız kalır."""
+        if wf.content_type != "ingilizce" or settings["intro_cards"] != "true" or not cards.installed():
+            return 0.0, 0.0
+        props = {
+            "title": v.title or v.topic, "level": wf.english_level or "A2",
+            "channel": re.sub(r"\s*\(.*?\)\s*", " ", wf.name or "").strip(), "color": settings["brand_color"],
+            "words": cards.vocabulary(v.manual_story) if v.story_mode == "senaryo" else [],
+            "width": width, "height": height,
+        }
+        folder = work / "kartlar"
+        try:
+            before = [folder / "acilis.mp4"]
+            cards.render("Acilis", props, before[0])
+            if props["words"]:
+                before.append(folder / "kelimeler.mp4")
+                cards.render("KelimeKarti", props, before[1])
+            after = [folder / "kapanis.mp4"]
+            cards.render("Kapanis", props, after[0])
+            wrapped = work / "final_kartli.mp4"
+            cards.wrap(final, wrapped, before, after, music, _float(settings["music_volume"], 0.25), work)
+        except (cards.CardError, media.MediaError) as exc:
+            log.warning("Kartlar eklenemedi, video kartsız teslim ediliyor: %s", exc)
+            return 0.0, 0.0
+        wrapped.replace(final)
+        lead = sum(media.probe_duration(p) for p in before)
+        return lead, lead + media.probe_duration(after[0])
+
+    def fast_cuts(self, wf: Workflow, scenes: list[Scene], clips: list[Path], work: Path, width: int, height: int,
+                  every: float) -> list[Path]:
+        """Çekim çekim modunda her klibi ~every saniyede bir geniş / yakın / orta kadraja böler (örnek kanal temposu).
+        Ek görsel üretmez; biten parça diskte kalır, devam edince yeniden kodlanmaz."""
+        if every <= 0:
+            return clips
+        folder = work / "kesme"
+        result = []
+        for s, clip in zip(scenes, clips):
+            frame = framing(wf, s)
+            plan = media.punch_plan(s.clip_duration or 0, every,
+                                    media.PUNCH_WIDE if frame == media.WIDE else media.PUNCH_CLOSE, s.order)
+            if len(plan) < 2:
+                result.append(clip)
+                continue
+            out = folder / clip.name
+            if not out.exists() or out.stat().st_mtime < clip.stat().st_mtime:
+                # Geniş klipte konuşana yaklaşılır; zaten kadrajlı klipte konuşan ortadadır.
+                fx = focus_x(s) if frame == media.WIDE else 0.5
+                media.punch_cuts(clip, out, plan, fx, media.SHOTS["yakin"][1], width, height, folder)
+            result.append(out)
+            if self.stopped():
+                raise Stopped()
+        return result
 
     def make_cover(self, v: Video, wf: Workflow, scenes: list[Scene], work: Path, width: int, height: int,
                    settings: dict) -> None:

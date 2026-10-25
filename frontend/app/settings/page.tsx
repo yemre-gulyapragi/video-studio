@@ -66,6 +66,11 @@ export default function SettingsPage() {
                 <input className="input" value={s.values.heavy_apps ?? ""} onChange={(e) => s.set("heavy_apps", e.target.value)} />
               </Field>
               <Toggle
+                label="İngilizce videolara açılış, kelime ve kapanış kartı ekle (Remotion)"
+                checked={s.values.intro_cards !== "false"}
+                onChange={(v) => s.set("intro_cards", String(v))}
+              />
+              <Toggle
                 label="Kuyruk bitince bilgisayarı kapat"
                 checked={s.values.shutdown_when_done === "true"}
                 onChange={(v) => s.set("shutdown_when_done", String(v))}

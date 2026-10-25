@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app import cloud, comfy_process, imaging, story, telegram_bot, worker
+from app import cloud, comfy_process, imaging, omniroute_process, story, telegram_bot, worker
 from app.db import ROOT_DIR, UPLOAD_DIR, init_db
 from app.routers import characters, dashboard, engine, music, settings, videos, workflows
 
@@ -17,6 +17,7 @@ FRONTEND_DIR = Path(os.environ.get("VS_FRONTEND_DIR", ROOT_DIR / "frontend" / "o
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    omniroute_process.start()
     tasks = [
         asyncio.create_task(worker.run_forever()),
         asyncio.create_task(story.run_forever()),
@@ -28,6 +29,7 @@ async def lifespan(_: FastAPI):
     for task in tasks:
         task.cancel()
     comfy_process.stop()
+    omniroute_process.stop()
 
 
 app = FastAPI(title="Video Studio", lifespan=lifespan)

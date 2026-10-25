@@ -18,6 +18,8 @@ export default function NewVideoForm() {
   const [storyMode, setStoryMode] = useState<"ai" | "manuel" | "senaryo">("ai");
   const [manualStory, setManualStory] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [check, setCheck] = useState<{ problems: string[]; fix_prompt: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   if (!workflowId) return <p className="text-sm text-slate-400">Workflow seçilmedi.</p>;
   if (!wf) return <p className="text-sm text-slate-400">Yükleniyor...</p>;
@@ -41,6 +43,16 @@ export default function NewVideoForm() {
         });
         router.push(`/videos/view/?id=${v.id}`);
       }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const runCheck = async () => {
+    try {
+      setError(null);
+      setCopied(false);
+      setCheck(await api.post("/api/videos/check-scenario", { workflow_id: wf.id, manual_story: manualStory }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -94,8 +106,51 @@ export default function NewVideoForm() {
                 label="Senaryo"
                 hint="Senaristin verdiği JSON'u olduğu gibi yapıştır (```json bloğu da olur). Gemini hikaye yazmaz; çekimler, kadraj, hareket, kanca ve YouTube metni senaryodan alınır. İki parça varsa ikisini art arda yapıştır."
               >
-                <textarea rows={14} className="input font-mono text-xs" value={manualStory} onChange={(e) => setManualStory(e.target.value)} />
+                <textarea
+                  rows={14}
+                  className="input font-mono text-xs"
+                  value={manualStory}
+                  onChange={(e) => {
+                    setManualStory(e.target.value);
+                    setCheck(null);
+                  }}
+                />
               </Field>
+            )}
+            {storyMode === "senaryo" && (
+              <div className="flex flex-col gap-2">
+                <div>
+                  <Button variant="ghost" onClick={runCheck} disabled={!manualStory.trim()}>
+                    Senaryoyu kontrol et
+                  </Button>
+                </div>
+                {check && check.problems.length === 0 && (
+                  <p className="text-sm text-emerald-400">Senaryo kurallara uyuyor.</p>
+                )}
+                {check && check.problems.length > 0 && (
+                  <div className="flex flex-col gap-2 rounded-lg border border-amber-500/40 p-3">
+                    <p className="text-sm text-amber-300">
+                      {check.problems.length} uyarı. Düzeltme metnini kopyalayıp Claude&apos;a yapıştır; yine de devam edebilirsin.
+                    </p>
+                    <ul className="list-disc pl-5 text-xs text-slate-300">
+                      {check.problems.map((p, i) => (
+                        <li key={i}>{p}</li>
+                      ))}
+                    </ul>
+                    <div>
+                      <Button
+                        variant="ghost"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(check.fix_prompt);
+                          setCopied(true);
+                        }}
+                      >
+                        {copied ? "Kopyalandı" : "Düzeltme metnini kopyala"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
             {storyMode === "manuel" && (
               <Field
