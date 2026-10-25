@@ -208,3 +208,12 @@ KALAN
 [ ] SEN: YouTube'a yüklerken "değiştirilmiş / sentetik içerik" kutusunu işaretle.
 [ ] SEN: ilk videoda arka plan müziğini kulakla kontrol et (konuşmayı bastırıyorsa söyle, seviye düşürülür).
 [ ] Video Studio açıksa kapat, kısayoldan yeniden aç (yeni kod ancak böyle yüklenir).
+
+10) 25 EKİM AKŞAM - OTOMATİK ONAY
+---------------------------------
+[x] Hazır senaryoyla açılan video artık onay istemez: hikaye onayı -> görseller -> storyboard onayı ->
+    önerilen müzik -> "Üretimi başlat" kendiliğinden ilerler (backend/app/autopilot.py, 10 sn'de bir bakar).
+    Ayarlar > Güç yönetimi > "Hazır senaryoda onay sorma" (varsayılan açık).
+    Görsel hatasında (Gemini / ComfyUI yanıt vermedi) 5 dk arayla en çok 6 kez yeniden dener.
+    Konu yazılarak açılan (Gemini'nin hikaye yazdığı) videolar eskisi gibi onay bekler.
+[x] Yeni kod uygulama yeniden açılınca yüklenir. 57 testin hepsi geçiyor.

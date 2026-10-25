@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app import cloud, comfy_process, imaging, omniroute_process, story, telegram_bot, worker
+from app import autopilot, cloud, comfy_process, imaging, omniroute_process, story, telegram_bot, worker
 from app.db import ROOT_DIR, UPLOAD_DIR, init_db
 from app.routers import characters, dashboard, engine, music, settings, videos, workflows
 
@@ -24,6 +24,7 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(imaging.run_forever()),
         asyncio.create_task(cloud.run_forever()),
         asyncio.create_task(telegram_bot.run_forever()),
+        asyncio.create_task(autopilot.run_forever()),
     ]
     yield
     for task in tasks:

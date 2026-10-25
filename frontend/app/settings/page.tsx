@@ -66,6 +66,11 @@ export default function SettingsPage() {
                 <input className="input" value={s.values.heavy_apps ?? ""} onChange={(e) => s.set("heavy_apps", e.target.value)} />
               </Field>
               <Toggle
+                label="Hazır senaryoda onay sorma (hikaye, storyboard, önerilen müzik ve üretim kendiliğinden ilerler)"
+                checked={s.values.auto_approve !== "false"}
+                onChange={(v) => s.set("auto_approve", String(v))}
+              />
+              <Toggle
                 label="İngilizce videolara açılış, kelime ve kapanış kartı ekle (Remotion)"
                 checked={s.values.intro_cards !== "false"}
                 onChange={(v) => s.set("intro_cards", String(v))}

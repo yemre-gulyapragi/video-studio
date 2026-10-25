@@ -1967,3 +1967,42 @@ def test_shot_mode_animates_half_preferring_talking_and_motion():
         {"speaker": "Emma", "line": "Bye.", "motion": "", "teaser_of": 9},
     ]
     assert story.animated_shots(shots, speakers) == {1, 2}
+
+
+def test_autopilot_takes_scenario_video_to_queue_without_asking(tmp_path: Path, monkeypatch, fake_gemini):
+    from app import autopilot
+
+    monkeypatch.setattr(autopilot, "RETRY_WAIT_SECONDS", 0)
+    sam, max_ = make_character("Sam"), make_character("Max")
+    wf = complete_workflow(
+        sam["id"], str(tmp_path), duration_sec=10, scene_mode="cekim", content_type="ingilizce",
+        narrator_mode="yok", character_ids=[sam["id"], max_["id"]],
+    )
+    client.post("/api/music", files={"file": ("joy.mp3", b"ID3" + b"7" * 16, "audio/mpeg")},
+                data={"title": "Neşeli", "mood": "neseli", "tempo": "orta", "genre": "ukulele"})
+    shots = [
+        {"n": n, "setting": "kitchen, morning", "speaker": "Sam" if n == 1 else "Max", "line": f"Line {n}!",
+         "description": "They talk.", "motion": "waves", "emotion": "happy", "image": "new", "shot": "medium"}
+        for n in (1, 2)
+    ]
+    script = json.dumps({"title": "Auto", "summary": "Deneme.", "shots": shots})
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "", "story_mode": "senaryo",
+                                           "manual_story": script}).json()["id"]
+    manual = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Elle", "story_mode": "manuel",
+                                              "manual_story": "Sam ve Max konuşur."}).json()["id"]
+
+    client.put("/api/settings", json={"values": {"auto_approve": "false"}})
+    write_stories()
+    assert not autopilot.tick()
+    assert client.get(f"/api/videos/{vid}").json()["status"] == "hikaye_onayi"
+
+    client.put("/api/settings", json={"values": {"auto_approve": "true"}})
+    for _ in range(10):
+        autopilot.tick()
+        make_images()
+        write_stories()  # müzik tarifi
+        if client.get(f"/api/videos/{vid}").json()["status"] == "kuyrukta":
+            break
+    v = client.get(f"/api/videos/{vid}").json()
+    assert v["status"] == "kuyrukta" and v["music_approved"] and v["music_track"]
+    assert client.get(f"/api/videos/{manual}").json()["status"] == "hikaye_onayi"  # yalnız hazır senaryo

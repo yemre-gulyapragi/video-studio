@@ -30,6 +30,7 @@ DEFAULTS = {
     "music_volume": "0.25",  # konuşma yokken müziğin seviyesi; konuşmada ayrıca kısılır
     "brand_color": "#7B1FE8",  # kanal rengi (mor, örnek kanal gibi): kutu altyazı, rozet, kapak
     "fast_cut_seconds": "1.8",
+    "auto_approve": "true",  # hazır senaryoda hikaye, storyboard, müzik onayı ve üretim başlatma otomatik
     "intro_cards": "true",  # İngilizce öğrenme videosuna açılış, kelime ve kapanış kartı (Remotion)  # çekim çekim modunda klip bu aralıkla geniş/yakın/orta kırpılır; 0: kapalı
     "runpod_api_key": "",
     "runpod_endpoint_id": "",
