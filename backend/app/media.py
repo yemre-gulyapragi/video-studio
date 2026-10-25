@@ -297,7 +297,8 @@ def _font_arg() -> str:
 
 def thumbnail(image: Path, out: Path, width: int, height: int, headline: str, title: str, badge: str, color: str,
               work: Path) -> None:
-    """Kanal kapağı: sahne görseli, büyük beyaz başlık (ör. SLOW ENGLISH), altında sarı kısa ifade, köşede rozet.
+    """Kanal kapağı (örnek kanal gibi): sahne görseli, büyük sarı başlık (SLOW ENGLISH), altında beyaz merak
+    cümlesi, köşede rozet.
     Metinler dosyadan okunur (tırnak ve iki nokta kaçırma derdi olmasın)."""
     work.mkdir(parents=True, exist_ok=True)
     short = min(width, height)
@@ -311,12 +312,12 @@ def thumbnail(image: Path, out: Path, width: int, height: int, headline: str, ti
     filters.append(f"drawbox=x=0:y=ih*0.55:w=iw:h=ih*0.45:color=black@0.25:t=fill")
     if headline:
         filters.append(
-            f"drawtext={font}textfile=kapak_baslik.txt:fontsize={int(short * 0.17)}:fontcolor=white:"
+            f"drawtext={font}textfile=kapak_baslik.txt:fontsize={int(short * 0.17)}:fontcolor=0xFFD21F:"
             f"borderw={int(short * 0.012)}:bordercolor=0x{hex_color}:x=w*0.04:y=h*0.56"
         )
     if title:
         filters.append(
-            f"drawtext={font}textfile=kapak_ifade.txt:fontsize={int(short * 0.085 * min(1.0, 22 / max(len(title), 1)))}:fontcolor=0xFFD21F:"
+            f"drawtext={font}textfile=kapak_ifade.txt:fontsize={int(short * 0.085 * min(1.0, 22 / max(len(title), 1)))}:fontcolor=white:"
             f"borderw={int(short * 0.008)}:bordercolor=0x1A1A40:x=w*0.045:y=h*0.80"
         )
     if badge:
