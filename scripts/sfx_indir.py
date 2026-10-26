@@ -20,6 +20,21 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app import media, sfx  # noqa: E402
 
 API = "https://freesound.org/apiv2/search/text/"
+# Elle seçilen sesler (Freesound id, 26 Ekim): aramanın ilk sonucu yanlış ya da boş çıkanlar.
+PICKS = {
+    "laugh": 371342,  # D2_kidslaughing
+    "giggle": 19260,  # cute giggles
+    "gasp": 341908,  # Gasp.
+    "cry": 156098,  # Child crying
+    "whine": 350593,  # Chihuahua Puppy Whine
+    "applause": 277021,  # Applause 2
+    "cheer": 162395,  # yay
+    "thud": 339114,  # thud
+    "ding": 407258,  # Ding! idea
+    "tada": 397355,  # Tada Fanfare A
+    "rain": 137022,  # Light rain
+}
+FIELDS = "id,name,username,license,previews,duration,url"
 LONG = {"applause": 5.0, "cheer": 4.0, "rain": 6.0, "footsteps": 3.0, "laugh": 4.0, "cry": 4.0}
 MAX_SECONDS = 2.5
 
@@ -30,7 +45,7 @@ def search(key: str, name: str, skip: set[int]) -> dict | None:
         "query": sfx.NAMES[name],
         "filter": f'license:"Creative Commons 0" duration:[0.2 TO {longest + 3}]',
         "sort": "downloads_desc",
-        "fields": "id,name,username,license,previews,duration,url",
+        "fields": FIELDS,
         "page_size": 15,
         "token": key,
     }
@@ -62,7 +77,12 @@ def main() -> None:
             print(f"{name}: bilinmeyen ad")
             continue
         skip = {lib[name]["id"]} if only and name in lib else set()
-        hit = search(key, name, skip)
+        if name in PICKS and PICKS[name] not in skip:
+            url = f"https://freesound.org/apiv2/sounds/{PICKS[name]}/?fields={FIELDS}&token={key}"
+            hit = json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "VideoStudio"}),
+                                                   timeout=30))
+        else:
+            hit = search(key, name, skip)
         if not hit:
             print(f"{name}: CC0 ses bulunamadı")
             continue
