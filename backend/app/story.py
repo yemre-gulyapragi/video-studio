@@ -327,16 +327,15 @@ def limit_video_scenes(scenes: list[dict], speakers: dict[str, int | None]) -> N
 
 
 def animated_shots(scenes: list[dict], speakers: dict[str, int | None]) -> set[int]:
-    """Çekim çekim modunda hareketli (video) üretilecek çekimler: en çok yarısı (açılış kancası hariç).
-    Önce hem konuşan hem hareketi yazılı olanlar, sonra konuşanlar, sonra yalnızca hareketi olanlar."""
-    body = [i for i, s in enumerate(scenes) if "teaser_of" not in s]
+    """Çekim çekim modunda hareketli (video) üretilecek çekimler: konuşan ya da hareketi yazılı her çekim
+    (açılış kancası hariç). Yalnız sessiz ve hareketsiz çekimler kamera hareketi kalır. Eskiden en çok
+    yarısıydı; konuşan çekimler durağan fotoğrafa dönüp slayt gösterisi hissi veriyordu (27 Ekim)."""
 
-    def rank(i: int) -> tuple[bool, bool, int]:
-        s = scenes[i]
+    def animated(s: dict) -> bool:
         talking = bool(speakers.get(str(s.get("speaker", ""))) and str(s.get("line", "")).strip())
-        return (not talking, not str(s.get("motion", "")).strip(), i)
+        return talking or bool(str(s.get("motion", "")).strip())
 
-    return set(sorted(body, key=rank)[: math.ceil(len(body) / 2)])
+    return {i for i, s in enumerate(scenes) if "teaser_of" not in s and animated(s)}
 
 
 def image_sources(scenes: list[dict]) -> list[int]:

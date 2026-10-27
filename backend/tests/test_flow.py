@@ -1608,9 +1608,11 @@ def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
     v = client.get(f"/api/videos/{vid}").json()
     assert v["status"] == "hikaye_onayi" and v["title"] == "Long Title"
     scenes = v["scenes"]
-    # Kanca hariç çekimlerin yarısı hareketli (önce konuşanlar); kanca kamera hareketi.
+    # Kanca hariç konuşan ya da hareketi olan her çekim hareketli; kanca kamera hareketi.
     assert len(scenes) == 93 and all(s["kind"] == "kamera" for s in scenes[:3])
-    assert sum(s["kind"] == "video" for s in scenes) == 45
+    body = scenes[3:]
+    assert all(s["kind"] == "video" for s in body if s["line"] or s["motion"])
+    assert sum(s["kind"] == "video" for s in scenes) == 48
     assert sum("Şimdi yazılacak" in c["prompt"] for c in fake_gemini) == 6
     assert "A2" in next(c for c in fake_gemini if "parts" in c["schema"]["properties"])["prompt"]
     # Kanca: 40-42. çekimler (başa eklenince 43-45. sıra) görsellerini kaynaktan alır.
@@ -2037,7 +2039,8 @@ def test_fast_animation_plan_workflow_and_real_ffmpeg_crop_stretch(tmp_path: Pat
     assert abs(frames - round(2.6 * media.FPS)) <= 1
 
 
-def test_shot_mode_animates_half_preferring_talking_and_motion():
+def test_shot_mode_animates_every_talking_or_moving_shot():
+    # DG'de karakterler her çekimde hareket eder; yarı sınırı konuşan çekimleri durağan fotoğrafa çeviriyordu.
     speakers = {"Emma": 1, "Yok": None}
     shots = [
         {"speaker": "Yok", "line": "", "motion": "runs"},
@@ -2046,7 +2049,7 @@ def test_shot_mode_animates_half_preferring_talking_and_motion():
         {"speaker": "Yok", "line": "", "motion": ""},
         {"speaker": "Emma", "line": "Bye.", "motion": "", "teaser_of": 9},
     ]
-    assert story.animated_shots(shots, speakers) == {1, 2}
+    assert story.animated_shots(shots, speakers) == {0, 1, 2}
 
 
 def test_autopilot_takes_scenario_video_to_queue_without_asking(tmp_path: Path, monkeypatch, fake_gemini):
