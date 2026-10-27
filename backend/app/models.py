@@ -58,6 +58,8 @@ class CharacterImage(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     character_id: int = Field(foreign_key="character.id", index=True)
     path: str
+    # Açı fotoğrafı: front | side | back. Sahnede açıya uyan seçilir (imaging.ref_view); yoksa front.
+    view: str = "front"
 
 
 class CharacterCandidate(SQLModel, table=True):
@@ -67,6 +69,8 @@ class CharacterCandidate(SQLModel, table=True):
     character_id: int = Field(foreign_key="character.id", index=True)
     style: str = "3d"
     seed: int = 0
+    # front: tariften SDXL ile. side/back: ön referanstan FLUX Kontext ile aynı karakterin yan/arka görünümü.
+    view: str = "front"
     path: Optional[str] = None
     status: str = "bekliyor"  # bekliyor | uretiliyor | hazir | hata
     error: str = ""

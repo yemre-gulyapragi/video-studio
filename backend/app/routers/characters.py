@@ -34,9 +34,9 @@ def serialize(session: Session, c: Character) -> dict:
         **c.model_dump(),
         "lora_progress": cloud.lora_progress.get(c.id),
         "lora_estimate": {"minutes": minutes, "cost_tl": cost},
-        "images": [{"id": i.id, "path": i.path} for i in images],
+        "images": [{"id": i.id, "path": i.path, "view": i.view} for i in images],
         "candidates": [
-            {"id": k.id, "style": k.style, "seed": k.seed, "path": k.path, "status": k.status, "error": k.error}
+            {"id": k.id, "style": k.style, "seed": k.seed, "view": k.view, "path": k.path, "status": k.status, "error": k.error}
             for k in candidates
         ],
         "workflow_ids": list(workflow_ids),
@@ -140,11 +140,18 @@ def delete_lora(character_id: int, session: Session = Depends(get_session)):
 def upload_image(
     character_id: int,
     file: UploadFile = File(...),
+    view: str = "front",
     session: Session = Depends(get_session),
 ):
     c = get_or_404(session, character_id)
+    if view not in VIEWS:
+        raise HTTPException(400, "Açı front, side veya back olmalı")
     path = save_upload(file, f"characters/{c.id}", IMAGE_TYPES)
-    session.add(CharacterImage(character_id=c.id, path=path))
+    if view != "front":
+        for old in session.exec(select(CharacterImage).where(CharacterImage.character_id == c.id, CharacterImage.view == view)):
+            delete_file(old.path)
+            session.delete(old)
+    session.add(CharacterImage(character_id=c.id, path=path, view=view))
     session.commit()
     return serialize(session, c)
 
@@ -164,17 +171,27 @@ def delete_image(character_id: int, image_id: int, session: Session = Depends(ge
 class CandidatesIn(BaseModel):
     style: str = "3d"
     count: int = 4
+    view: str = "front"  # front: tariften; side/back: ön fotoğraftan yan/arka görünüm
+
+
+VIEWS = ("front", "side", "back")
 
 
 @router.post("/{character_id}/candidates")
 def create_candidates(character_id: int, data: CandidatesIn, session: Session = Depends(get_session)):
     c = get_or_404(session, character_id)
-    if not c.description.strip():
+    if data.view not in VIEWS:
+        raise HTTPException(400, "Açı front, side veya back olmalı")
+    if data.view == "front" and not c.description.strip():
         raise HTTPException(400, "Aday üretmek için önce sabit tarifi yaz ve kaydet")
+    if data.view != "front" and not imaging._reference(session, c.id):
+        raise HTTPException(400, "Yan/arka görünüm için önce karakterin ön fotoğrafı olmalı")
     if data.style not in ("gercekci", "3d", "anime"):
         raise HTTPException(400, "Tarz gerçekçi, 3d veya anime olmalı")
+    if data.view != "front":
+        clear_candidates(session, c.id, keep_running=True, view=data.view)  # aynı açının eski adayları gider
     for _ in range(max(1, min(data.count, 8))):
-        session.add(CharacterCandidate(character_id=c.id, style=data.style, seed=imaging.new_seed()))
+        session.add(CharacterCandidate(character_id=c.id, style=data.style, seed=imaging.new_seed(), view=data.view))
     session.commit()
     return serialize(session, c)
 
@@ -186,16 +203,21 @@ def choose_candidate(character_id: int, candidate_id: int, session: Session = De
     if not cand or cand.character_id != c.id or cand.status != "hazir" or not cand.path:
         raise HTTPException(404, "Hazır aday bulunamadı")
     source = UPLOAD_DIR / cand.path
-    target = source.parent.parent / source.name
+    target = source.parent.parent / (source.name if cand.view == "front" else f"{cand.view}_{source.name}")
     shutil.copyfile(source, target)
-    session.add(CharacterImage(character_id=c.id, path=target.relative_to(UPLOAD_DIR).as_posix()))
+    if cand.view != "front":
+        # Her açının tek fotoğrafı olur; yenisi seçilince eskisi silinir.
+        for old in session.exec(select(CharacterImage).where(CharacterImage.character_id == c.id, CharacterImage.view == cand.view)):
+            delete_file(old.path)
+            session.delete(old)
+    session.add(CharacterImage(character_id=c.id, path=target.relative_to(UPLOAD_DIR).as_posix(), view=cand.view))
     session.commit()
     return serialize(session, c)
 
 
-def clear_candidates(session: Session, character_id: int, keep_running: bool = False) -> None:
+def clear_candidates(session: Session, character_id: int, keep_running: bool = False, view: str = "") -> None:
     for cand in session.exec(select(CharacterCandidate).where(CharacterCandidate.character_id == character_id)):
-        if keep_running and cand.status == "uretiliyor":
+        if keep_running and cand.status == "uretiliyor" or view and cand.view != view:
             continue
         delete_file(cand.path)
         session.delete(cand)

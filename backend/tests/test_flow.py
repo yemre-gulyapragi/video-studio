@@ -2024,6 +2024,46 @@ def test_image_check_redraws_bad_images_and_warns_when_still_bad(tmp_path: Path,
     assert client.get(f"/api/videos/{vid}").json()["scenes"][0]["image_check"] == "tamam"
 
 
+def test_side_and_back_views_are_drawn_from_front_photo_and_used_by_angle(monkeypatch, fake_comfy):
+    # Yandan/arkadan çekimde ön fotoğrafla model karakteri yine önden çiziyordu: her karaktere yan/arka
+    # görünüm (ön fotoğraftan FLUX Kontext), sahnede açıya uyan seçilir; yoksa ön fotoğraf.
+    from sqlmodel import Session
+
+    from app.models import Scene
+
+    monkeypatch.setattr(imaging, "current_image_model", lambda: "flux")
+    c = make_character("Sam")
+    c = client.post(f"/api/characters/{c['id']}/candidates", json={"view": "side", "count": 3}).json()
+    assert [k["view"] for k in c["candidates"]] == ["side"] * 3
+    make_images()
+    job = fake_comfy["renders"][-1]
+    assert job.model == "flux" and len(job.references) == 1 and "in full profile" in job.prompt
+    c = client.get(f"/api/characters/{c['id']}").json()
+    first, second = c["candidates"][0]["id"], c["candidates"][1]["id"]
+    client.post(f"/api/characters/{c['id']}/candidates/{first}/choose")
+    c = client.post(f"/api/characters/{c['id']}/candidates/{second}/choose").json()
+    assert sorted(i["view"] for i in c["images"]) == ["front", "side"]  # yan fotoğraf tek kalır
+    c = client.post(f"/api/characters/{c['id']}/candidates", json={"view": "back", "count": 1}).json()
+    assert [k["view"] for k in c["candidates"]] == ["side", "side", "side", "back"]  # başka açının adayları kalır
+
+    front = next(i["path"] for i in c["images"] if i["view"] == "front")
+    side = next(i["path"] for i in c["images"] if i["view"] == "side")
+    with Session(engine) as session:
+        assert imaging._reference(session, c["id"], "side").name == Path(side).name
+        assert imaging._reference(session, c["id"], "back").name == Path(front).name  # arka yok: ön
+        scene = Scene(video_id=0, order=1, camera="orta plan · yandan", ref_character_id=c["id"], image_seed=1)
+        assert imaging.flux_job(session, scene, "p", "16:9").references[0].name == Path(side).name
+        scene.camera = "orta plan"
+        assert imaging.flux_job(session, scene, "p", "16:9").references[0].name == Path(front).name
+    assert imaging.ref_view("over_shoulder", faces_camera=False) == "back"
+    assert imaging.ref_view("over_shoulder", faces_camera=True) == "front"
+    assert imaging.ref_view("pov", faces_camera=True) == "front"
+
+    monkeypatch.setattr(imaging, "current_image_model", lambda: "sdxl")
+    no_front = client.post("/api/characters", json={"name": "Yeni", "description": "x"}).json()
+    assert client.post(f"/api/characters/{no_front['id']}/candidates", json={"view": "back"}).status_code == 400
+
+
 def test_image_check_review_is_fail_open(monkeypatch, tmp_path: Path):
     # Gemini ve OmniRoute yoksa ya da kota bittiyse denetim atlanır.
     monkeypatch.setattr(image_check.media, "shrink_image", lambda src, dst, side: dst.write_bytes(b"jpg"))

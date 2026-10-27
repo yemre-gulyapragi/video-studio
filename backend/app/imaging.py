@@ -113,7 +113,7 @@ def pov_cast(names: list[str], angle: str, speaker: str) -> list[str]:
 def camera_sentence(angle: str, ids: list[int], speaker_id: int | None) -> str:
     """İstemin başına giden kamera cümlesi. Karakterler referans görsel numarasıyla anılır."""
     ref = {cid: f"the character from reference image {i + 1}" for i, cid in enumerate(ids)}
-    face = ref.get(speaker_id) or (ref[ids[0]] if ids else "the character")
+    face = ref.get(facing_id(ids, speaker_id), "the character")
     back = next((ref[c] for c in ids if ref[c] != face), "")
     if angle == "over_shoulder" and back:
         return (f"Over-the-shoulder shot: {back} is in the foreground seen from behind, only the back of the head "
@@ -346,12 +346,31 @@ def _settings() -> tuple[str, bool, float]:
     return s["comfyui_url"].rstrip("/"), s["image_quality"] != "kaliteli", weight
 
 
-def _reference(session: Session, character_id: int | None):
+def _reference(session: Session, character_id: int | None, view: str = "front"):
+    """Karakterin istenen açıdaki referansı; o açı yoksa ön fotoğraf, o da yoksa ilk fotoğraf."""
     if not character_id:
         return None
-    img = session.exec(select(CharacterImage).where(CharacterImage.character_id == character_id)).first()
+    rows = session.exec(
+        select(CharacterImage).where(CharacterImage.character_id == character_id).order_by(CharacterImage.id)
+    ).all()
+    img = next((r for r in rows if r.view == view), None) or next((r for r in rows if r.view == "front"), None)
+    img = img or (rows[0] if rows else None)
     path = UPLOAD_DIR / img.path if img else None
     return path if path and path.is_file() else None
+
+
+def facing_id(ids: list[int], speaker_id: int | None) -> int | None:
+    """Kameraya yüzü dönük karakter: konuşan karedeyse o, değilse ilk karakter."""
+    return speaker_id if speaker_id in ids else (ids[0] if ids else None)
+
+
+def ref_view(angle: str, faces_camera: bool) -> str:
+    """Sahne açısına göre karakterin hangi açı fotoğrafı referans olur."""
+    if angle in ("side", "back"):
+        return angle
+    if angle == "over_shoulder" and not faces_camera:
+        return "back"  # önde sırtı dönük duran karakter
+    return "front"
 
 
 LORA_PREFIX = "videostudio_karakter_"
@@ -415,22 +434,51 @@ def _release_comfy() -> None:
 gpu.on_release("comfy", _release_comfy)
 
 
+VIEW_TEXT = {
+    "side": "seen from the side in full profile, facing left, the whole body turned sideways",
+    "back": "seen from directly behind, back view, facing away from the camera, the face not visible",
+}
+
+
+def view_prompt(style: str, view: str) -> str:
+    """Ön referanstan aynı karakterin yan/arka görünümü (FLUX Kontext)."""
+    return (
+        f"{style_text(style)}. The same character as in the reference image, full body, {VIEW_TEXT[view]}, "
+        "standing, neutral pose, plain light grey studio background, centered. Keep the hair, body, clothes and colors "
+        "exactly as in the reference image. Exactly one character, no text."
+    )
+
+
+def candidate_job(session: Session, character_id: int, style: str, seed: int, view: str, fast: bool) -> comfy.ImageJob:
+    if view in VIEW_TEXT:
+        front = _reference(session, character_id)
+        if not front:
+            raise comfy.ComfyError("Yan/arka görünüm için önce karakterin ön fotoğrafı olmalı")
+        if current_image_model() != "flux":
+            raise comfy.ComfyError("Yan/arka görünüm FLUX Kontext ister; API / Motor Ayarları'ndan FLUX'u seç")
+        width, height, out_width, out_height = FLUX_SIZES["4:5"]
+        return comfy.ImageJob(view_prompt(style, view), "", width, height, seed, model="flux", references=[front],
+                              out_width=out_width, out_height=out_height)
+    width, height = CANDIDATE_SIZE
+    prompt = (
+        f"{style_text(style)}, full body character design of {character_tag_for(character_id)}, standing, neutral pose, "
+        "looking at the camera, plain light grey studio background, centered"
+    )
+    return comfy.ImageJob(prompt, NEGATIVE, width, height, seed, fast)
+
+
 def generate_candidate(candidate_id: int) -> None:
     with Session(engine) as session:
         cand = session.get(CharacterCandidate, candidate_id)
         cand.status = "uretiliyor"
         session.add(cand)
         session.commit()
-        character_id, style, seed = cand.character_id, cand.style, cand.seed
+        character_id, style, seed, view = cand.character_id, cand.style, cand.seed, cand.view
     base, fast, _ = _settings()
     try:
-        tag = character_tag_for(character_id)
-        width, height = CANDIDATE_SIZE
-        prompt = (
-            f"{style_text(style)}, full body character design of {tag}, standing, neutral pose, "
-            "looking at the camera, plain light grey studio background, centered"
-        )
-        data = render(comfy.ImageJob(prompt, NEGATIVE, width, height, seed, fast))
+        with Session(engine) as session:
+            job = candidate_job(session, character_id, style, seed, view, fast)
+        data = render(job)
         error = ""
     except (comfy.ComfyError, gemini.GeminiError) as exc:
         data, error = None, str(exc)
@@ -463,7 +511,9 @@ def flux_job(session: Session, scene: Scene, prompt: str, aspect: str) -> comfy.
     width, height, out_width, out_height = FLUX_SIZES.get(aspect, FLUX_SIZES["9:16"])
     regions = json.loads(scene.image_regions) if scene.image_regions else []
     ids = [r.get("character_id") for r in regions] or [scene.ref_character_id]
-    refs = [ref for ref in (_reference(session, cid) for cid in ids) if ref]
+    # Yandan/arkadan çekimde karakterin yan/arka fotoğrafı: önden referansla model karakteri hep önden çiziyordu.
+    angle, facing = angle_of(scene.camera), facing_id(ids, scene.speaker_character_id)
+    refs = [ref for ref in (_reference(session, cid, ref_view(angle, cid == facing)) for cid in ids) if ref]
     return comfy.ImageJob(
         prompt, "", width, height, scene.image_seed, model="flux", references=refs,
         out_width=out_width, out_height=out_height,

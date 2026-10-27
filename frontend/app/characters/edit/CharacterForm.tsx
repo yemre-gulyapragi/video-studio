@@ -4,9 +4,98 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, Card, ErrorText, Field, PageHeader, Progress } from "@/components/ui";
 import { api, fileUrl } from "@/lib/api";
-import type { Character } from "@/lib/types";
+import type { Character, CharacterView } from "@/lib/types";
 
 type Form = Pick<Character, "name" | "personality" | "description" | "creation_method">;
+
+const VIEW_LABEL: Record<Exclude<CharacterView, "front">, string> = { side: "Yandan", back: "Arkadan" };
+
+/** Yan ve arka görünüm: sahne "yandan"/"arkadan"/"omuz üstünden" çekilince ön fotoğraf yerine bu kullanılır. */
+function ViewPhotos({ character, run }: { character: Character; run: (action: () => Promise<Character>) => Promise<unknown> }) {
+  const base = `/api/characters/${character.id}`;
+  const hasFront = character.images.some((i) => i.view === "front");
+  return (
+    <Card className="flex flex-col gap-4">
+      <div className="text-sm text-slate-300">Açı fotoğrafları</div>
+      {(["side", "back"] as const).map((view) => {
+        const photo = character.images.find((i) => i.view === view);
+        const options = character.candidates.filter((k) => k.view === view);
+        const busy = options.some((k) => k.status === "bekliyor" || k.status === "uretiliyor");
+        const failed = options.find((k) => k.status === "hata");
+        return (
+          <div key={view} className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="w-16 text-slate-400">{VIEW_LABEL[view]}</span>
+              {photo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={fileUrl(photo.path)} alt="" className="h-20 rounded bg-slate-800 object-cover" />
+              ) : (
+                <span className="text-slate-500">yok (ön fotoğraf kullanılır)</span>
+              )}
+              <Button
+                variant="ghost"
+                disabled={!hasFront || busy}
+                title={hasFront ? "" : "Önce ön fotoğraf ekle"}
+                onClick={() => void run(() => api.post<Character>(`${base}/candidates`, { view, count: 3 }))}
+              >
+                {busy ? "Çiziliyor..." : "3 seçenek çiz"}
+              </Button>
+              <label className="cursor-pointer rounded px-2 py-1 text-slate-400 hover:bg-slate-800">
+                Kendim yükleyeyim
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void run(() => api.upload<Character>(`${base}/images?view=${view}`, file));
+                  }}
+                />
+              </label>
+            </div>
+            {options.length > 0 && (
+              <div className="grid grid-cols-3 gap-2">
+                {options.map((k) => (
+                  <div key={k.id} className="flex flex-col gap-1">
+                    <div
+                      className="flex items-center justify-center overflow-hidden rounded-md bg-slate-800 text-xs text-slate-500"
+                      style={{ aspectRatio: "896 / 1120" }}
+                    >
+                      {k.path ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={fileUrl(k.path)} alt="" className="h-full w-full object-cover" />
+                      ) : k.status === "hata" ? (
+                        <span className="px-1 text-center text-rose-400">çizilemedi</span>
+                      ) : k.status === "uretiliyor" ? (
+                        <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-indigo-400" />
+                      ) : (
+                        "sırada"
+                      )}
+                    </div>
+                    {k.status === "hazir" && (
+                      <button
+                        className="rounded border border-slate-700 py-0.5 text-xs hover:bg-slate-800"
+                        onClick={() => void run(() => api.post<Character>(`${base}/candidates/${k.id}/choose`))}
+                      >
+                        Bunu seç
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {failed && <p className="text-xs text-rose-400">{failed.error}</p>}
+          </div>
+        );
+      })}
+      <p className="text-xs text-slate-500">
+        Sistem ön fotoğraftan aynı karakterin yan ve arka görünümünü çizer (FLUX, seçenek başına ~1 dk). Beğendiğini seç;
+        sahne yandan, arkadan ya da omuz üstünden çekilince bu fotoğraf kullanılır.
+      </p>
+    </Card>
+  );
+}
 
 function VoicePreview({ characterId }: { characterId: number }) {
   const [language, setLanguage] = useState("tr");
@@ -237,9 +326,9 @@ export default function CharacterForm() {
                 )}
               </div>
               {!saved && <p className="text-xs text-slate-500">Önce kaydet.</p>}
-              {saved && saved.candidates.length > 0 && (
+              {saved && saved.candidates.some((k) => k.view === "front") && (
                 <div className="grid grid-cols-4 gap-2">
-                  {saved.candidates.map((k) => (
+                  {saved.candidates.filter((k) => k.view === "front").map((k) => (
                     <div key={k.id} className="flex flex-col gap-1">
                       <div
                         className="flex items-center justify-center overflow-hidden rounded-md bg-slate-800 text-xs text-slate-500"
@@ -270,8 +359,8 @@ export default function CharacterForm() {
                   ))}
                 </div>
               )}
-              {saved?.candidates.find((k) => k.status === "hata") && (
-                <p className="text-xs text-rose-400">{saved.candidates.find((k) => k.status === "hata")!.error}</p>
+              {saved?.candidates.find((k) => k.view === "front" && k.status === "hata") && (
+                <p className="text-xs text-rose-400">{saved.candidates.find((k) => k.view === "front" && k.status === "hata")!.error}</p>
               )}
               <p className="text-xs text-slate-500">
                 Sabit tarif İngilizce görünüş etiketine çevrilir ve her sahnede aynı kalır. Seçtiğin aday referans görsel olur; sahnelerde
@@ -285,7 +374,7 @@ export default function CharacterForm() {
             </div>
             {!saved && <p className="text-xs text-slate-500">Önce kaydet, sonra görsel yükle.</p>}
             <div className="grid grid-cols-3 gap-2">
-              {saved?.images.map((img) => (
+              {saved?.images.filter((img) => img.view === "front").map((img) => (
                 <div key={img.id} className="group relative aspect-square overflow-hidden rounded-md bg-slate-800">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={fileUrl(img.path)} alt="" className="h-full w-full object-cover" />
@@ -312,8 +401,10 @@ export default function CharacterForm() {
                 }
               }}
             />
-            <p className="text-xs text-slate-500">Birden fazla açı önerilir.</p>
+            <p className="text-xs text-slate-500">Ön fotoğraflar. Sahnelerde ilki kullanılır; yan ve arka görünüm aşağıda.</p>
           </Card>
+
+          {saved && <ViewPhotos character={saved} run={run} />}
 
           <Card className="flex flex-col gap-3">
             <div className={`text-sm ${missing.has("ses") ? "text-rose-400" : "text-slate-300"}`}>

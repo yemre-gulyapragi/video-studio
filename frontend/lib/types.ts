@@ -79,7 +79,7 @@ export type Character = {
   lora_progress: number | null;
   lora_estimate: { minutes: number; cost_tl: number };
   prompt_en: string;
-  images: { id: number; path: string }[];
+  images: { id: number; path: string; view: CharacterView }[];
   candidates: Candidate[];
   workflow_ids: number[];
   missing: string[];
@@ -87,10 +87,14 @@ export type Character = {
 
 export type ImageStatus = "yok" | "bekliyor" | "uretiliyor" | "hazir" | "hata";
 
+/** Karakter açı fotoğrafı: sahne yandan/arkadan çekilince o açının fotoğrafı referans olur. */
+export type CharacterView = "front" | "side" | "back";
+
 export type Candidate = {
   id: number;
   style: string;
   seed: number;
+  view: CharacterView;
   path: string | null;
   status: ImageStatus;
   error: string;
