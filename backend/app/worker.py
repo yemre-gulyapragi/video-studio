@@ -738,8 +738,10 @@ async def run_forever() -> None:
         while True:
             worked = False
             try:
-                worked = await asyncio.to_thread(tick)
+                # Adımdan ÖNCE: LTX klipleri tek adımda saatlerce sürüyor; engel adımdan sonra açılınca hiç
+                # devreye girmedi ve laptop 10 dk sonra uyudu (27 Ekim 21:03).
                 power.keep_awake(await asyncio.to_thread(awake_needed) and power.status()["hold"] != "kapanis")
+                worked = await asyncio.to_thread(tick)
             except Exception:
                 log.exception("İşçi adımı başarısız")
             await asyncio.sleep(0 if worked else TICK_SECONDS)

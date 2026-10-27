@@ -2064,6 +2064,25 @@ def test_side_and_back_views_are_drawn_from_front_photo_and_used_by_angle(monkey
     assert client.post(f"/api/characters/{no_front['id']}/candidates", json={"view": "back"}).status_code == 400
 
 
+def test_sleep_is_blocked_before_a_long_production_step(monkeypatch):
+    # 27 Ekim 21:03: LTX klipleri tek adımda saatlerce sürdü, engel adımdan sonra açıldığı için laptop uyudu.
+    import asyncio
+
+    calls: list = []
+    monkeypatch.setattr(worker, "recover_interrupted", lambda: None)
+    monkeypatch.setattr(worker, "awake_needed", lambda: True)
+    monkeypatch.setattr(power, "keep_awake", lambda active: calls.append(active))
+
+    def long_step():
+        calls.append("adim")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(worker, "tick", long_step)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker.run_forever())
+    assert calls == [True, "adim", False]
+
+
 def test_image_check_review_is_fail_open(monkeypatch, tmp_path: Path):
     # Gemini ve OmniRoute yoksa ya da kota bittiyse denetim atlanır.
     monkeypatch.setattr(image_check.media, "shrink_image", lambda src, dst, side: dst.write_bytes(b"jpg"))
