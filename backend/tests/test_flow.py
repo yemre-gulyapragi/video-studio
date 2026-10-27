@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
 from app import (
-    cards, cloud, comfy, ltx_gen, comfy_process, gemini, gpu, imaging, lips, media, power, story, subtitles, telegram_bot, validation, video_gen,
+    cards, cloud, comfy, ltx_gen, comfy_process, gemini, gpu, image_check, imaging, lips, media, power, story, subtitles, telegram_bot, validation, video_gen,
     voice, worker,
 )
 from app.db import UPLOAD_DIR, engine, init_db
@@ -110,6 +110,22 @@ def fake_comfy(monkeypatch):
 
     monkeypatch.setattr(imaging, "render", render)
     monkeypatch.setattr(comfy, "free_memory", lambda base: None)
+    return state
+
+
+REAL_REVIEW = image_check.review  # fixture değiştirmeden önceki asıl fonksiyon
+
+
+@pytest.fixture(autouse=True)
+def fake_image_check(monkeypatch):
+    """Görsel denetimi varsayılan olarak geçer. verdicts: sırayla dönecek (geçti mi, not); calls: gelen istemler."""
+    state = {"verdicts": [], "calls": []}
+
+    def review(api_key, models, frame, refs, prompt):
+        state["calls"].append({"refs": [name for name, _ in refs], "prompt": prompt})
+        return state["verdicts"].pop(0) if state["verdicts"] else (True, "")
+
+    monkeypatch.setattr(image_check, "review", review)
     return state
 
 
@@ -1981,6 +1997,57 @@ def test_scenario_same_image_needs_the_speaker_in_frame():
              shot("Emma", "Emma and Ellie laugh.", "new"), shot("Ellie", "Ellie giggles.", "same")]
     scenes = scenario.parse(json.dumps({"shots": shots}), {"Emma": 1, "Ellie": 2})["scenes"]
     assert [s["image"] for s in scenes] == ["yeni", "yeni", "yeni", "onceki", "yeni", "onceki"]
+
+
+def test_image_check_redraws_bad_images_and_warns_when_still_bad(tmp_path: Path, fake_gemini, fake_comfy, fake_image_check):
+    # 27 Ekim: köpek iki kez çizildi. Denetim hatayı bulunca sahne başka tohumla yeniden çizilir (en çok 2 kez);
+    # üçüncüsü de hatalıysa görsel uyarıyla kabul edilir. Denetlenemeyen görsel üretimi durdurmaz.
+    character = make_character()
+    wf = complete_workflow(character["id"], str(tmp_path))
+    vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Köpek", "story_mode": "ai"}).json()["id"]
+    write_stories()
+    client.post(f"/api/videos/{vid}/approve-story")
+    bad = (False, "Muffin iki kez çizilmiş.")
+    fake_image_check["verdicts"] = [bad, bad, bad, (None, "Otomatik kontrol yapılamadı"), (True, "")]
+    make_images()
+    first, second, third = client.get(f"/api/videos/{vid}").json()["scenes"]
+    assert len(fake_comfy["renders"]) == 5
+    assert len({job.seed for job in fake_comfy["renders"][:3]}) == 3  # her denemede yeni tohum
+    assert first["image_status"] == "hazir" and first["image_check"] == "uyari" and first["image_tries"] == 2
+    assert first["image_note"] == "Muffin iki kez çizilmiş."
+    assert second["image_check"] == "kontrolsuz" and third["image_check"] == "tamam"
+    assert fake_image_check["calls"][0]["refs"] == ["Ada"]
+
+    v = client.post(f"/api/videos/{vid}/scenes/{first['id']}/regenerate", json={}).json()
+    assert v["scenes"][0]["image_check"] == "" and v["scenes"][0]["image_tries"] == 0
+    make_images()
+    assert client.get(f"/api/videos/{vid}").json()["scenes"][0]["image_check"] == "tamam"
+
+
+def test_image_check_review_is_fail_open(monkeypatch, tmp_path: Path):
+    # Gemini ve OmniRoute yoksa ya da kota bittiyse denetim atlanır.
+    monkeypatch.setattr(image_check.media, "shrink_image", lambda src, dst, side: dst.write_bytes(b"jpg"))
+
+    def down(*args, **kwargs):
+        raise gemini.GeminiError("kota bitti")
+
+    monkeypatch.setattr(gemini, "generate_json", down)
+    assert REAL_REVIEW("k", ["m"], PNG, [], "p") == (None, "Otomatik kontrol yapılamadı")
+    # Sayımı kod yapar: Gemini her figürü ayrı listeler, aynı karaktere iki eşleşme = kopya.
+    twice = {"figures": [{"position": "left", "what": "puppy", "match": "Muffin"},
+                         {"position": "right", "what": "puppy", "match": "muffin"},
+                         {"position": "center", "what": "beardless man", "match": "none"}], "defects": ["Elde 6 parmak var."]}
+    sent = []
+    monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: sent.append(a) or (twice, "m"))
+    ok, note = REAL_REVIEW("k", [gemini.Route("u", "", "lite"), "direct"], PNG, [("Muffin", tmp_path / "m.png")], "p")
+    assert not ok and "Muffin 2 kez çizilmiş." in note and "benzemeyen biri" in note and "6 parmak" in note
+    assert "Reference image 1: Muffin" in sent[0][3] and len(sent[0][6]) == 2  # kare + referans
+    assert sent[0][1][0] == "direct"  # OmniRoute görseli bozuyordu: doğrudan Gemini önce
+    alone = {"figures": [{"position": "center", "what": "puppy", "match": "muffin"}], "defects": []}
+    monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: (alone, "m"))
+    assert REAL_REVIEW("k", ["m"], PNG, [("Muffin", tmp_path / "m.png")], "p") == (True, "")
+    monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: ({"figures": [], "defects": []}, "m"))
+    assert REAL_REVIEW("k", ["m"], PNG, [("Sam", tmp_path / "s.png")], "p") == (False, "Sam görselde yok.")
 
 
 def test_scenario_camera_angle_goes_to_the_front_of_the_image_prompt():

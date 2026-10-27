@@ -11,10 +11,11 @@ import logging
 import random
 import re
 import shutil
+from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import comfy, comfy_process, gemini, gpu, options, power
+from app import comfy, comfy_process, gemini, gpu, image_check, options, power
 from app.db import UPLOAD_DIR, engine
 from app.files import delete_file, save_bytes
 from app.models import Character, CharacterCandidate, CharacterImage, Scene, Video, Workflow, now
@@ -446,6 +447,18 @@ def generate_candidate(candidate_id: int) -> None:
         session.commit()
 
 
+def scene_references(session: Session, scene: Scene) -> list[tuple[str, Path]]:
+    """Denetime giden (karakter adı, referans görseli), çizime giden sırayla."""
+    regions = json.loads(scene.image_regions) if scene.image_regions else []
+    ids = [r.get("character_id") for r in regions] or [scene.ref_character_id]
+    out = []
+    for cid in ids:
+        path, character = _reference(session, cid), session.get(Character, cid) if cid else None
+        if path and character:
+            out.append((character.name, path))
+    return out
+
+
 def flux_job(session: Session, scene: Scene, prompt: str, aspect: str) -> comfy.ImageJob:
     width, height, out_width, out_height = FLUX_SIZES.get(aspect, FLUX_SIZES["9:16"])
     regions = json.loads(scene.image_regions) if scene.image_regions else []
@@ -495,22 +508,35 @@ def generate_scene(scene_id: int) -> None:
             regions=regions,
         )
         video_id = video.id
+        refs = scene_references(session, scene)
+        key, models = _gemini(session)
     try:
         data, error, unavailable = render(job), "", False
     except comfy.ComfyUnavailable as exc:
         data, error, unavailable = None, str(exc), True
     except comfy.ComfyError as exc:
         data, error, unavailable = None, str(exc), False
+    verdict, note = image_check.review(key, models, data, refs, prompt) if data else (None, "")
 
     with Session(engine) as session:
         scene = session.get(Scene, scene_id)
         video = session.get(Video, video_id)
         if not scene or not video:
             return
+        if data and verdict is False and scene.image_tries < image_check.MAX_RETRIES:
+            # Hatalı görsel kaydedilmez; sahne başka tohumla sıraya döner (görseli paylaşanlar bekler).
+            scene.image_tries += 1
+            scene.image_seed = new_seed()
+            scene.image_status, scene.image_check, scene.image_note = "bekliyor", "yeniden", note
+            session.add(scene)
+            session.commit()
+            return
         if data:
             delete_file(scene.image_path)
             scene.image_path = save_bytes(data, f"videos/{video_id}/scenes", f"sahne_{scene.order}_{scene.image_seed}")
             scene.image_status = "hazir"
+            scene.image_check = {True: "tamam", False: "uyari"}.get(verdict, "kontrolsuz")
+            scene.image_note = note
         elif unavailable and video.status == "gorsel_uretiliyor":
             scene.image_status = "bekliyor"
             video.status, video.error = "gorsel_hatasi", error

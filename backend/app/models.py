@@ -125,6 +125,9 @@ class Scene(SQLModel, table=True):
     image_seed: int = 0
     image_status: str = "yok"  # yok | bekliyor | uretiliyor | hazir | hata
     image_error: str = ""
+    image_check: str = ""  # otomatik denetim: "" | yeniden | tamam | uyari | kontrolsuz
+    image_note: str = ""  # denetimin bulduğu sorunlar (Türkçe)
+    image_tries: int = 0  # denetim yüzünden kaç kez yeniden çizildi
     ref_character_id: Optional[int] = Field(default=None, foreign_key="character.id")
     # Birden çok karakterli sahnede soldan sağa karakter şeritleri, JSON: [{"character_id", "prompt"}]
     image_regions: str = ""

@@ -44,6 +44,16 @@ function SceneImage({ scene, aspect, onZoom }: { scene: Scene; aspect: string; o
   );
 }
 
+/** Otomatik görsel kontrolünün sonucu (backend image_check.py). Sorunsuz görselde bir şey yazmaz. */
+function CheckNote({ scene }: { scene: Scene }) {
+  const { image_check: check, image_note: note, image_tries: tries } = scene;
+  if (check === "uyari") return <p className="text-xs text-rose-400">⚠ Kontrol: {note} Yeniden üretmeyi dene.</p>;
+  if (check === "yeniden") return <p className="text-xs text-amber-400">Hata bulundu, yeniden çiziliyor ({tries}/2): {note}</p>;
+  if (check === "kontrolsuz") return <p className="text-xs text-slate-500">Otomatik kontrol yapılamadı, göz at.</p>;
+  if (check === "tamam" && tries > 0) return <p className="text-xs text-emerald-400">✓ {tries} kez otomatik düzeltildi</p>;
+  return null;
+}
+
 function SceneCard({
   video,
   scene,
@@ -92,6 +102,7 @@ function SceneCard({
       )}
       {scene.description && <p className="line-clamp-3 text-xs text-slate-500">{scene.description}</p>}
       {scene.image_status === "hata" && <p className="text-xs text-rose-400">{scene.image_error}</p>}
+      <CheckNote scene={scene} />
       {editable && (
         <div className="mt-auto flex flex-col gap-1.5">
           {open && (
@@ -130,6 +141,7 @@ export default function StoryboardStep({ video, wf, aspect, act }: { video: Vide
   const editable = ["storyboard_onayi", "gorsel_uretiliyor", "gorsel_hatasi"].includes(video.status);
   const allReady = scenes.length > 0 && ready === scenes.length;
   const failed = scenes.some((s) => s.image_status === "hata");
+  const warned = scenes.filter((s) => s.image_check === "uyari").length;
 
   return (
     <>
@@ -160,6 +172,11 @@ export default function StoryboardStep({ video, wf, aspect, act }: { video: Vide
         </div>
       )}
 
+      {warned > 0 && (
+        <p className="mb-3 text-sm text-rose-300">
+          ⚠ {warned} görselde otomatik kontrol hata buldu (2 kez yeniden çizildi, düzelmedi). Kırmızı yazılı kartlara bak.
+        </p>
+      )}
       <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
         {scenes.map((s) => (
           <SceneCard

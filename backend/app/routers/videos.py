@@ -256,6 +256,7 @@ def approve_story(video_id: int, session: Session = Depends(get_session)):
         delete_file(s.image_path)
         s.image_path, s.image_prompt, s.image_error = None, "", ""
         s.image_seed, s.image_status = imaging.new_seed(), "bekliyor"
+        s.image_check, s.image_note, s.image_tries = "", "", 0
         session.add(s)
     v.script = story.render_script(session, v)
     v.error = ""
@@ -352,6 +353,7 @@ def regenerate_scene(video_id: int, scene_id: int, data: RegenerateIn, session: 
     if not data.keep_seed:
         s.image_seed = imaging.new_seed()
     s.image_status, s.image_error = "bekliyor", ""
+    s.image_check, s.image_note, s.image_tries = "", "", 0
     if s.image_from:
         # Başka sahnenin görselini kullanan çekim yeniden üretilince kendi görseline geçer.
         s.image_from = 0

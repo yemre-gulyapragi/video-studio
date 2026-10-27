@@ -135,6 +135,9 @@ export type Scene = SceneFields & {
   image_seed: number;
   image_status: ImageStatus;
   image_error: string;
+  image_check: "" | "yeniden" | "tamam" | "uyari" | "kontrolsuz";
+  image_note: string;
+  image_tries: number;
   image_path: string | null;
   ref_character_id: number | null;
   audio_path: string | null;
