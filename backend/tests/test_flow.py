@@ -1827,6 +1827,9 @@ def test_scenario_checker_flags_style_problems():
     assert "Shot 2: 3 named characters" in joined and "Shots 2-13: 12 shots in a row" in joined
     assert 'Shot 5: more than 3 "same"' in joined and '"backpack" is used 0 times' in joined
     assert '"store" is used' not in joined and "kitchen / Kitchen" not in joined and "Kitchen / kitchen" in joined
+    nine = [{"setting": "park", "speaker": "Max", "line": "Wow! Wow!", "image": "new"}]
+    assert not any("Çekim sayısı" in p for p in scenario.check(json.dumps({"shots": nine * 10}), 9)["problems"])
+    assert any("Çekim sayısı 12" in p for p in scenario.check(json.dumps({"shots": nine * 12}), 9)["problems"])
     good = json.dumps({"shots": [{"setting": "park", "speaker": "Max", "line": "Wow! Wow!", "image": "new"}]})
     assert scenario.check(good, 1) == {"problems": [], "fix_prompt": ""}
     assert scenario._thumbnail({"youtube": {"thumbnail_text": "What happened to Max?"}}) == "WHAT HAPPENED TO MAX?"

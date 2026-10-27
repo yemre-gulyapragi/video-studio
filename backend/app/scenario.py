@@ -143,6 +143,7 @@ MIN_VOCAB_USES = 3
 MAX_SILENT_SHARE = 0.10
 MIN_REPEAT_SHARE = 0.05  # "Too long! Too long!" gibi tekrarlı replik oranı
 SHOT_TOLERANCE = 0.10
+MIN_SHOT_SLACK = 2  # kısa videoda (30 sn = 9 çekim) 1-2 çekim fark uyarı sayılmaz
 NAMED = ("Sam", "Emma", "Max", "Ellie", "Muffin")
 
 
@@ -174,7 +175,7 @@ def check(text: str, target_shots: int = 0) -> dict:
         problems.append('"shots" listesi yok ya da boş')
         return {"problems": problems, "fix_prompt": fix_prompt(problems)}
 
-    if target_shots and abs(len(shots) - target_shots) > target_shots * SHOT_TOLERANCE:
+    if target_shots and abs(len(shots) - target_shots) > max(MIN_SHOT_SLACK, target_shots * SHOT_TOLERANCE):
         problems.append(f"Çekim sayısı {len(shots)}; bu workflow'un süresi için yaklaşık {target_shots} olmalı.")
 
     lines = [str(s.get("line", "")).strip() for s in shots]
