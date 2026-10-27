@@ -65,6 +65,7 @@ PROMPT_SYSTEM = """You write image prompts for SDXL (Stable Diffusion XL). Outpu
 - characters[].tag: compact appearance tag translated from the Turkish description: age, gender or species, hair, clothing, colors, distinctive features. 8-20 words. No names, no art-style words.
 - scenes[].setting: where and when, 6-15 words, comma-separated: place, time of day, lighting, weather. Use the exact same wording for the same location across scenes so backgrounds stay consistent.
 - scenes[].action: 8-25 words, comma-separated: shot framing (from the camera note), what the subject does, facial expression, mood. Refer to characters only with a short noun ("the girl", "the owl"); never describe their appearance (added automatically).
+- If the camera note has an angle after "·" (önden, yandan, arkadan, omuz üstünden, gözünden, alttan, üstten), the camera angle sentence is added automatically: write only the framing size, never a different angle, and keep the action consistent with it (e.g. in "omuz üstünden" the speaker faces the camera; in "gözünden" the viewer is not in characters, only their hands may be mentioned).
 - Use the given frame. For vertical frames prefer medium or wide shots; never extreme close-ups (the model duplicates the character).
 - No art-style words (added automatically). Nothing written or printed in the image.
 - scenes[].characters: names of the characters visible in the frame, from the given list, ordered left to right as they stand in the frame; the action must describe them in the same left-to-right order. Every character the description names or the action refers to must be in this list. May be empty for landscape shots."""
@@ -95,13 +96,50 @@ def current_image_model() -> str:
     return model if model in IMAGE_MODELS else "sdxl"
 
 
-def flux_prompt(style: str, action: str, setting: str, tags: list[str]) -> str:
-    """FLUX Kontext doğal dil ister. Karakterler referans görsellerle aynı sırada (soldan sağa) anılır."""
+def angle_of(camera: str) -> str:
+    """Sahnenin camera metnindeki açı anahtarı ("yakın plan · omuz üstünden" -> "over_shoulder")."""
+    labels = {tr: key for key, tr in options.ANGLES.items()}
+    return next((labels[p.strip()] for p in camera.split("·") if p.strip() in labels), "")
+
+
+def pov_cast(names: list[str], angle: str, speaker: str) -> list[str]:
+    """Gözünden çekimde bakan kişi çizilmez (yalnız elleri görünür); kamera konuşana ya da ilk karaktere bakar."""
+    if angle != "pov" or len(names) < 2:
+        return names
+    return [speaker if speaker in names else names[0]]
+
+
+def camera_sentence(angle: str, ids: list[int], speaker_id: int | None) -> str:
+    """İstemin başına giden kamera cümlesi. Karakterler referans görsel numarasıyla anılır."""
+    ref = {cid: f"the character from reference image {i + 1}" for i, cid in enumerate(ids)}
+    face = ref.get(speaker_id) or (ref[ids[0]] if ids else "the character")
+    back = next((ref[c] for c in ids if ref[c] != face), "")
+    if angle == "over_shoulder" and back:
+        return (f"Over-the-shoulder shot: {back} is in the foreground seen from behind, only the back of the head "
+                f"and one shoulder, large and softly out of focus at the frame edge; {face} faces the camera behind them.")
+    sentences = {
+        "over_shoulder": f"Over-the-shoulder shot: a blurred shoulder in the foreground, {face} faces the camera.",
+        "pov": f"First-person point of view shot: the camera is the eyes of someone standing in front of {face}; "
+               f"only that person's hands reach in from the bottom edge of the frame, no face. {face} looks straight into the camera.",
+        "back": "Shot from behind: the characters are seen from behind, facing away from the camera toward the scene ahead.",
+        "side": "Side view: the characters are seen in profile from the side, not looking at the camera.",
+        "front": "Front view: the characters face the camera.",
+        "low": "Low-angle shot from near the ground, looking up at the characters.",
+        "high": "High-angle shot looking down at the characters from above.",
+    }
+    return sentences.get(angle, "")
+
+
+def flux_prompt(style: str, action: str, setting: str, tags: list[str], camera: str = "") -> str:
+    """FLUX Kontext doğal dil ister. Karakterler referans görsellerle aynı sırada (soldan sağa) anılır.
+    Kamera açısı en başta: sonda kalınca model karakteri referanstaki gibi önden çiziyordu."""
     parts = [f"{style}, cinematic composition, rich detailed background."]
+    if camera:
+        parts.append(camera)
     if setting:
         parts.append(f"Setting: {setting}.")
     if tags:
-        order = " from left to right" if len(tags) > 1 else ""
+        order = " from left to right" if len(tags) > 1 and not camera else ""
         who = "; ".join(f"{tag} (reference image {i + 1})" for i, tag in enumerate(tags))
         parts.append(
             f"Characters{order}: {who}. Keep each character's face, hair, clothes and colors exactly as in their "
@@ -118,13 +156,16 @@ def flux_prompt(style: str, action: str, setting: str, tags: list[str]) -> str:
     return " ".join(parts)
 
 
-def scene_prompt(style: str, action: str, setting: str, tags: list[tuple[int, str]], model: str = "sdxl") -> tuple[str, str]:
+def scene_prompt(
+    style: str, action: str, setting: str, tags: list[tuple[int, str]], model: str = "sdxl", camera: str = ""
+) -> tuple[str, str]:
     """(image_prompt, image_regions). Tek karakterde etiket istemde; birden çok karakterde her etiket
     kendi şeridine gider, ortak istem yalnızca sayıyı ve aksiyonu söyler."""
     if model == "flux":
         # Bölge (şerit) yok; listede yalnızca soldan sağa karakterler durur (referans sırası, yakın plan odağı).
         regions = json.dumps([{"character_id": cid} for cid, _ in tags]) if tags else ""
-        return flux_prompt(style, action, setting, [t for _, t in tags]), regions
+        return flux_prompt(style, action, setting, [t for _, t in tags], camera), regions
+    action = f"{camera} {action}".strip()
     if len(tags) < 2:
         return compose(style, action, [t for _, t in tags], setting), ""
     regions = [{"character_id": cid, "prompt": compose(style, "full body", [tag])} for cid, tag in tags]
@@ -253,11 +294,14 @@ def _build_prompts(video_id: int, scene_ids: list[int]) -> None:
         scenes = [session.get(Scene, i) for i in scene_ids]
         model = current_image_model()
         for scene, item in zip(scenes, data.get("scenes", [])):
+            angle = angle_of(scene.camera)
             picked = visible_names(item.get("characters", []), scene.description, list(by_name))
+            picked = pov_cast(picked, angle, names.get(scene.speaker_character_id, ""))
             present = [by_name[n] for n in picked if n in by_name]
+            cast = [(c.id, tags[c.id]) for c in present if c.id in tags]
+            camera = camera_sentence(angle, [cid for cid, _ in cast], scene.speaker_character_id)
             scene.image_prompt, scene.image_regions = scene_prompt(
-                style, item.get("action", ""), item.get("setting", ""), [(c.id, tags[c.id]) for c in present if c.id in tags],
-                model,
+                style, item.get("action", ""), item.get("setting", ""), cast, model, camera
             )
             scene.ref_character_id = next((c.id for c in present if c.id in has_ref), None)
             session.add(scene)

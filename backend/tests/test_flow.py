@@ -1981,6 +1981,36 @@ def test_scenario_same_image_needs_the_speaker_in_frame():
     assert [s["image"] for s in scenes] == ["yeni", "yeni", "yeni", "onceki", "yeni", "onceki"]
 
 
+def test_scenario_camera_angle_goes_to_the_front_of_the_image_prompt():
+    # DG tarzı: omuz üstünden / gözünden / yandan açılar. Açı açıklamanın içinde kalınca model karakteri
+    # yine önden çiziyordu; artık ayrı alan, istemin başında açık bir kamera cümlesi.
+    from app import scenario
+
+    def shot(speaker, desc, image, angle=""):
+        return {"speaker": speaker, "line": "Hi!", "description": desc, "image": image, "shot": "close", "angle": angle}
+
+    shots = [shot("Sam", "Over Max's shoulder: Sam kneels.", "new", "over_shoulder"),
+             shot("Max", "Max answers.", "same"),
+             shot("Max", "Sam's hands on Max's shoulders.", "new", "pov"),
+             shot("Sam", "Sam smiles.", "new", "sideways")]
+    scenes = scenario.parse(json.dumps({"shots": shots}), {"Sam": 1, "Max": 2})["scenes"]
+    assert scenes[0]["camera"] == "yakın plan · omuz üstünden" and scenes[3]["camera"] == "yakın plan"
+    # Omuz üstü görselde arkası dönük Max konuşamaz: "same" yeni görsele döner.
+    assert scenes[1]["image"] == "yeni"
+    problems = "\n".join(scenario.check(json.dumps({"shots": shots}), 0)["problems"])
+    assert 'unknown angle "sideways"' in problems
+
+    assert imaging.angle_of("yakın plan · omuz üstünden") == "over_shoulder" and imaging.angle_of("orta plan") == ""
+    ots = imaging.camera_sentence("over_shoulder", [1, 2], speaker_id=1)
+    assert ots.startswith("Over-the-shoulder shot") and "reference image 2" in ots and "reference image 1" in ots
+    text, _ = imaging.scene_prompt("3d", "he kneels", "park", [(1, "a man"), (2, "a boy")], "flux", camera=ots)
+    assert text.index("Over-the-shoulder") < text.index("Setting:")
+    # Gözünden çekimde bakan kişi çizilmez, yalnız elleri görünür.
+    assert imaging.pov_cast(["Sam", "Max"], "pov", "Max") == ["Max"]
+    assert imaging.pov_cast(["Sam", "Max"], "side", "Max") == ["Sam", "Max"]
+    assert "hands" in imaging.camera_sentence("pov", [2], speaker_id=2)
+
+
 def test_fast_animation_plan_workflow_and_real_ffmpeg_crop_stretch(tmp_path: Path):
     # 5.65 sn'lik çekim tek parçada (121 kare) üretilir, sonra yavaşlatılır; çok uzunu yine parçalanır.
     assert video_gen.frames_for(5.65, "wan_hizli") == [121]

@@ -2,7 +2,7 @@
 
 Biçim Masaüstü\\senarist_paketi\\SENARIST_BILGI.md'de: title, summary, teaser, vocabulary, youtube ve
 shots (setting, speaker, line, description, motion, emotion, image new|same, shot wide|medium|close,
-isteğe bağlı sfx: app/sfx.py NAMES'teki ses efekti adı).
+isteğe bağlı angle: options.ANGLES'taki kamera açısı, isteğe bağlı sfx: app/sfx.py NAMES'teki ses efekti adı).
 """
 
 import json
@@ -14,6 +14,7 @@ IMAGE = {"new": "yeni", "same": "onceki"}
 SHOT = {"wide": "genis", "medium": "orta", "close": "yakin"}
 CAMERA = {"wide": "geniş plan", "medium": "orta plan", "close": "yakın plan"}
 SILENT = {"none", ""}
+ONE_FACE = ("over_shoulder", "pov", "back")
 
 
 class ScenarioError(ValueError):
@@ -76,6 +77,7 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
             problems.append(f'{i}. çekim: "{speaker}" workflow\'daki karakterler arasında yok')
             continue
         size = str(shot.get("shot", "")).strip().lower()
+        angle = str(shot.get("angle", "")).strip().lower()
         motion = str(shot.get("motion", "")).strip()
         description = str(shot.get("description", "")).strip()
         image = "yeni" if i == 1 else IMAGE.get(str(shot.get("image", "")).strip().lower(), "yeni")
@@ -84,6 +86,10 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
             image = "yeni"
         if image == "yeni":
             in_frame = {c for c in NAMED if re.search(rf"\b{c}\b", description)} | {speaker_name}
+            if angle in ONE_FACE:
+                # Omuz üstü ve gözünden çekimde yalnız konuşanın yüzü görünür; arkadan çekimde kimsenin.
+                in_frame = {speaker_name} if angle != "back" else set()
+        camera = " · ".join(p for p in (CAMERA.get(size, ""), options.ANGLES.get(angle, "")) if p)
         scenes.append(
             {
                 "setting": str(shot.get("setting", "")).strip(),
@@ -91,7 +97,7 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
                 "speaker": speaker_name,
                 "line": line,
                 "emotion": str(shot.get("emotion", "")).strip(),
-                "camera": CAMERA.get(size, ""),
+                "camera": camera,
                 "kind": "video" if motion else "kamera",
                 "image": image,
                 "shot": SHOT.get(size, ""),
@@ -230,6 +236,11 @@ def check(text: str, target_shots: int = 0) -> dict:
         uses = len(re.findall(rf"\b{re.escape(word)}", all_text)) if word else MIN_VOCAB_USES
         if uses < MIN_VOCAB_USES:
             problems.append(f'Vocabulary word "{word}" is used {uses} times in lines; use it at least {MIN_VOCAB_USES} times.')
+
+    for n, s in enumerate(shots, 1):
+        angle = str(s.get("angle") or "").strip().lower()
+        if angle and angle not in options.ANGLES:
+            problems.append(f'Shot {n}: unknown angle "{angle}". Use one of: {", ".join(options.ANGLES)} (or leave it out).')
 
     for n, s in enumerate(shots, 1):
         name = str(s.get("sfx") or "").strip()
