@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 import shutil
 
 from sqlmodel import Session, select
@@ -66,7 +67,7 @@ PROMPT_SYSTEM = """You write image prompts for SDXL (Stable Diffusion XL). Outpu
 - scenes[].action: 8-25 words, comma-separated: shot framing (from the camera note), what the subject does, facial expression, mood. Refer to characters only with a short noun ("the girl", "the owl"); never describe their appearance (added automatically).
 - Use the given frame. For vertical frames prefer medium or wide shots; never extreme close-ups (the model duplicates the character).
 - No art-style words (added automatically). Nothing written or printed in the image.
-- scenes[].characters: names of the characters visible in the frame, from the given list, ordered left to right as they stand in the frame; the action must describe them in the same left-to-right order. May be empty for landscape shots."""
+- scenes[].characters: names of the characters visible in the frame, from the given list, ordered left to right as they stand in the frame; the action must describe them in the same left-to-right order. Every character the description names or the action refers to must be in this list. May be empty for landscape shots."""
 
 
 def new_seed() -> int:
@@ -109,6 +110,9 @@ def flux_prompt(style: str, action: str, setting: str, tags: list[str]) -> str:
         if len(tags) > 1:
             # İki karakterde saç modeli ve aksesuar diğerine geçiyordu (oğlanda kızın tokaları).
             parts.append("Each character keeps only their own hairstyle, hair accessories and outfit; never copy them to another character.")
+        # Referanstaki karakter bazen iki kez çiziliyordu (yan yana iki aynı köpek).
+        count = f"exactly {len(tags)} character" + ("s" if len(tags) > 1 else "")
+        parts.append(f"The image shows {count}, each appearing only once; no duplicates, twins or extra copies of any character.")
     parts.append(f"Action: {action}.")
     parts.append("No text, no captions, no watermark.")
     return " ".join(parts)
@@ -125,6 +129,13 @@ def scene_prompt(style: str, action: str, setting: str, tags: list[tuple[int, st
         return compose(style, action, [t for _, t in tags], setting), ""
     regions = [{"character_id": cid, "prompt": compose(style, "full body", [tag])} for cid, tag in tags]
     return compose(style, f"{len(tags)} characters side by side, {action}", [], setting), json.dumps(regions, ensure_ascii=False)
+
+
+def visible_names(picked: list[str], description: str, names: list[str]) -> list[str]:
+    """Gemini'nin seçtiği karakterler, sonuna açıklamada adı geçip unutulanlar eklenir. Yoksa aksiyon
+    "the man" der, model referanssız rastgele biri çizer; senaryo da o karakteri görselde sanır."""
+    named = [n for n in names if re.search(rf"\b{re.escape(n)}\b", description)]
+    return list(dict.fromkeys([*picked, *named]))
 
 
 def _gemini(session: Session) -> tuple[str, list]:
@@ -242,7 +253,8 @@ def _build_prompts(video_id: int, scene_ids: list[int]) -> None:
         scenes = [session.get(Scene, i) for i in scene_ids]
         model = current_image_model()
         for scene, item in zip(scenes, data.get("scenes", [])):
-            present = [by_name[n] for n in dict.fromkeys(item.get("characters", [])) if n in by_name]
+            picked = visible_names(item.get("characters", []), scene.description, list(by_name))
+            present = [by_name[n] for n in picked if n in by_name]
             scene.image_prompt, scene.image_regions = scene_prompt(
                 style, item.get("action", ""), item.get("setting", ""), [(c.id, tags[c.id]) for c in present if c.id in tags],
                 model,
@@ -532,6 +544,19 @@ def next_job(session: Session) -> tuple[str, int] | None:
         finish_if_done(session, video)
     session.commit()
     return None
+
+
+def drawing_pending(session: Session) -> bool:
+    """Çizilecek görsel var mı. Onay bekleyen storyboard yalnız yeniden üretilen sahne varsa sayılır."""
+    if session.exec(select(Video).where(Video.status == "gorsel_uretiliyor")).first():
+        return True
+    if session.exec(select(CharacterCandidate).where(CharacterCandidate.status == "bekliyor")).first():
+        return True
+    return session.exec(
+        select(Scene)
+        .join(Video, Video.id == Scene.video_id)
+        .where(Scene.image_status.in_(("bekliyor", "uretiliyor")), Video.status.in_(ACTIVE_VIDEO_STATUSES))
+    ).first() is not None
 
 
 _gpu_used = False

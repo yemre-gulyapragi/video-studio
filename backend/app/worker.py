@@ -21,7 +21,7 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import cards, comfy, comfy_process, gpu, lips, ltx_gen, media, options, power, sfx, story, subtitles, video_gen, voice
+from app import cards, comfy, comfy_process, gpu, imaging, lips, ltx_gen, media, options, power, sfx, story, subtitles, video_gen, voice
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
@@ -726,10 +726,10 @@ def cloud_pending(session: Session) -> bool:
 
 
 def awake_needed() -> bool:
-    """Laptop üretiyorsa veya bulut sonucu inecekse Windows uykuya geçmesin."""
+    """Laptop üretiyorsa, görsel çiziyorsa veya bulut sonucu inecekse Windows uykuya geçmesin."""
     with Session(engine) as session:
         laptop = session.exec(select(Video).where(Video.status.in_(LAPTOP_ACTIVE))).first() is not None
-        return laptop or cloud_pending(session)
+        return laptop or imaging.drawing_pending(session) or cloud_pending(session)
 
 
 async def run_forever() -> None:

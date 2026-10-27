@@ -365,10 +365,12 @@ def test_full_flow(tmp_path: Path, monkeypatch, fake_gemini, fake_comfy, fake_vo
     assert len(v["scenes"]) == 2 and all(s["image_status"] == "bekliyor" for s in v["scenes"])
     assert "storyboard_approved" in {m["field"] for m in v["missing"]}
     assert client.post(f"/api/videos/{video['id']}/approve-storyboard").status_code == 409
+    assert worker.awake_needed()  # görsel çizilirken Windows uyumaz
 
     make_images()
     v = client.get(f"/api/videos/{video['id']}").json()
     assert v["status"] == "storyboard_onayi"
+    assert not worker.awake_needed()  # onay beklerken uyuyabilir
     assert all(s["image_status"] == "hazir" and s["image_path"] for s in v["scenes"])
     first, second = v["scenes"]
     assert first["image_prompt"].startswith("3d animated movie still, pixar style, vibrant colors, pine forest at night, tag of Ada")
@@ -387,6 +389,7 @@ def test_full_flow(tmp_path: Path, monkeypatch, fake_gemini, fake_comfy, fake_vo
     regenerated = v["scenes"][1]
     assert regenerated["image_status"] == "bekliyor" and regenerated["image_seed"] != second["image_seed"]
     assert client.post(f"/api/videos/{video['id']}/approve-storyboard").status_code == 409
+    assert worker.awake_needed()  # yeniden üretilen sahne çizilirken de uyumaz
     make_images()
     regenerated = client.get(f"/api/videos/{video['id']}").json()["scenes"][1]
     assert regenerated["image_status"] == "hazir" and regenerated["image_path"] != old_path
@@ -1696,6 +1699,18 @@ def test_flux_workflow_chains_one_reference_per_character():
     assert "multi" not in single and single["guidance"]["inputs"]["conditioning"] == ["ref0", 0]
     text, regions = imaging.scene_prompt("3d", "they wave", "kitchen", [(1, "a boy"), (2, "a girl")], "flux")
     assert "reference image 2" in text and json.loads(regions) == [{"character_id": 1}, {"character_id": 2}]
+    # Köpek iki kez çiziliyordu: kaç karakter olduğu ve kopya olmadığı açıkça söylenir.
+    assert "exactly 2 characters" in text and "only once" in text
+    one, _ = imaging.scene_prompt("3d", "it runs", "room", [(1, "a puppy")], "flux")
+    assert "exactly 1 character" in one
+
+
+def test_character_named_in_description_gets_a_reference():
+    # "Emma smiles at Sam": Gemini yalnız Emma'yı seçmişti, Sam referanssız rastgele bir adam çizildi.
+    names = ["Sam", "Emma", "Max"]
+    assert imaging.visible_names(["Emma"], "Front close-up: Emma smiles kindly at Sam.", names) == ["Emma", "Sam"]
+    assert imaging.visible_names(["Max"], "Max hugs Muffin", names) == ["Max"]
+    assert imaging.visible_names([], "The sun sets over Samsonville", names) == []
 
 
 def test_box_subtitles_chunks_and_framing():
