@@ -455,6 +455,7 @@ def build_long_plan(session: Session, wf: Workflow, video: Video) -> dict:
         "speakers": list(speaker_options(session, wf)),
         "scene_mode": wf.scene_mode,
         "teaser": shot_mode(wf),
+        "hook": shot_mode(wf) and read_all(session)["opening"] == "true",
     }
 
 
@@ -509,7 +510,7 @@ def write_long(key: str, models: list, plan: dict) -> tuple[dict, str]:
             got[0]["image"] = "yeni"  # her bölüm yeni bir görselle açılır
         scenes += got
     result = {"title": outline.get("title", ""), "summary": outline.get("summary", ""), "scenes": scenes}
-    if plan["teaser"] and len(scenes) >= 20:
+    if plan.get("hook", plan["teaser"]) and len(scenes) >= 20:
         result["scenes"] = add_teaser(key, models, scenes)
     return result, model
 
@@ -624,7 +625,7 @@ def write_story(video_id: int) -> None:
 def import_scenario(session: Session, wf: Workflow, video: Video) -> dict:
     """Yapıştırılan senaryoyu sahnelere çevirir; önerilen kanca varsa (çekim çekim modunda) başa eklenir."""
     data = scenario.parse(video.manual_story, speaker_options(session, wf))
-    if shot_mode(wf) and len(data["teaser"]) >= TEASER_SHOTS:
+    if shot_mode(wf) and read_all(session)["opening"] == "true" and len(data["teaser"]) >= TEASER_SHOTS:
         data["scenes"] = apply_teaser(data["scenes"], data["teaser"][:TEASER_SHOTS])
     return data
 

@@ -562,19 +562,21 @@ class Job:
         folder = work / "kartlar"
         try:
             intro, outro, words = folder / "acilis.mp4", folder / "kapanis.mp4", folder / "kelimeler.mp4"
-            cards.render("Acilis", props, intro)
+            opening = settings["opening"] == "true"
+            if opening:
+                cards.render("Acilis", props, intro)
             cards.render("Kapanis", props, outro)
             if props["words"]:
                 cards.render("KelimeKarti", props, words)
             hook = [(0.0, hook_end)] if hook_end > 0 else []
-            layout = [*hook, intro, (hook_end, None), *([words] if props["words"] else []), outro]
+            layout = [*hook, *([intro] if opening else []), (hook_end, None), *([words] if props["words"] else []), outro]
             wrapped = work / "final_kartli.mp4"
             cards.wrap(final, wrapped, layout, music, _float(settings["music_volume"], 0.25), work)
         except (cards.CardError, media.MediaError) as exc:
             log.warning("Kartlar eklenemedi, video kartsız teslim ediliyor: %s", exc)
             return 0.0, 0.0, 0.0
         wrapped.replace(final)
-        return hook_end, media.probe_duration(intro), sum(media.probe_duration(p) for p in layout if isinstance(p, Path))
+        return hook_end, media.probe_duration(intro) if opening else 0.0, sum(media.probe_duration(p) for p in layout if isinstance(p, Path))
 
     def fast_cuts(self, wf: Workflow, scenes: list[Scene], clips: list[Path], work: Path, width: int, height: int,
                   every: float) -> list[Path]:

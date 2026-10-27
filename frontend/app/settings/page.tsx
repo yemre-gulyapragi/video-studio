@@ -71,9 +71,14 @@ export default function SettingsPage() {
                 onChange={(v) => s.set("auto_approve", String(v))}
               />
               <Toggle
-                label="İngilizce videolara açılış, kelime ve kapanış kartı ekle (Remotion)"
+                label="İngilizce videolara kelime ve kapanış kartı ekle (Remotion)"
                 checked={s.values.intro_cards !== "false"}
                 onChange={(v) => s.set("intro_cards", String(v))}
+              />
+              <Toggle
+                label="Videonun başına kanca (LATER IN THIS EPISODE...) ve açılış kartı ekle (kapalıysa video doğrudan hikayeyle başlar)"
+                checked={s.values.opening === "true"}
+                onChange={(v) => s.set("opening", String(v))}
               />
               <Toggle
                 label="Kuyruk bitince bilgisayarı kapat"

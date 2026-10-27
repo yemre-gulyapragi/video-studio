@@ -33,6 +33,9 @@ DEFAULTS = {
     "sfx_volume": "0.5",  # ses efektlerinin seviyesi (1 = dosyadaki gibi); konuşmanın üstüne eklenir
     "auto_approve": "true",  # hazır senaryoda hikaye, storyboard, müzik onayı ve üretim başlatma otomatik
     "intro_cards": "true",  # İngilizce öğrenme videosuna açılış, kelime ve kapanış kartı (Remotion)  # çekim çekim modunda klip bu aralıkla geniş/yakın/orta kırpılır; 0: kapalı
+    # Videonun başı: kanca (LATER IN THIS EPISODE...) ve açılış kartı. 27 Ekim: kullanıcı video doğrudan
+    # hikayeyle başlasın istedi; kelime ve kapanış kartı intro_cards ile ayrıca kalır.
+    "opening": "false",
     "runpod_api_key": "",
     "runpod_endpoint_id": "",
     "runpod_hourly_usd": "0.69",  # tahmin ve fatura; RunPod fiyatı değişince buradan güncellenir

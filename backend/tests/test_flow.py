@@ -1599,6 +1599,7 @@ def test_shot_mode_long_story_is_written_in_parts_with_teaser_and_shared_images(
         english_level="A2", subtitle_style="kutu", platform="youtube",
     )
     assert wf["missing"] == []
+    client.put("/api/settings", json={"values": {"opening": "true"}})  # kanca varsayılanda kapalı
     vid = client.post("/api/videos", json={"workflow_id": wf["id"], "topic": "Pudding", "story_mode": "ai"}).json()["id"]
     write_stories()
     v = client.get(f"/api/videos/{vid}").json()
@@ -1903,7 +1904,7 @@ def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):
     )
     shots = [
         {"n": n, "setting": "park, morning", "speaker": "Emma" if n % 2 else "Ellie", "line": f"Line {n}.",
-         "description": "They talk.", "motion": "waves" if n != 3 else "", "emotion": "happy",
+         "description": "Emma and Ellie talk.", "motion": "waves" if n != 3 else "", "emotion": "happy",
          "image": "new" if n in (1, 4) else "same", "shot": ["wide", "medium", "close"][n % 3]}
         for n in range(1, 7)
     ]
@@ -1922,6 +1923,7 @@ def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):
     bad["shots"][1]["speaker"] = "Bob"
     assert "Bob" in post(json.dumps(bad)).json()["detail"]
 
+    client.put("/api/settings", json={"values": {"opening": "true"}})  # kanca varsayılanda kapalı
     vid = post("İşte senaryo:\n```json\n" + json.dumps(script) + "\n```").json()["id"]
     write_stories()
     v = client.get(f"/api/videos/{vid}").json()
@@ -1941,6 +1943,27 @@ def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):
         # Hazır senaryo da geçerli bir hikaye modu; yoksa "Üretimi başlat" "Hikaye modu" eksik der.
         assert "story_mode" not in {m["field"] for m in validation.video_missing(session, video)}
     assert publish.startswith("Learn English | A Day in the Park") and "✅ bench – Sit on the bench." in publish
+
+    # Kanca kapalıyken video doğrudan hikayeyle başlar.
+    client.put("/api/settings", json={"values": {"opening": "false"}})
+    vid = post(json.dumps(script)).json()["id"]
+    write_stories()
+    scenes = client.get(f"/api/videos/{vid}").json()["scenes"]
+    assert len(scenes) == 6 and not any(s["tag"] for s in scenes)
+
+
+def test_scenario_same_image_needs_the_speaker_in_frame():
+    # 27 Ekim denemesi: Emma'nın repliği "same" ile Ellie'nin tek başına görseline düştü, Emma hiç görünmedi.
+    from app import scenario
+
+    def shot(speaker, desc, image):
+        return {"speaker": speaker, "line": "Hi!" if speaker != "none" else "", "description": desc, "image": image}
+
+    shots = [shot("Ellie", "Ellie runs to the puddle.", "new"), shot("Emma", "Emma hurries after her.", "same"),
+             shot("Ellie", "Ellie laughs.", "same"), shot("none", "Muffin jumps.", "same"),
+             shot("Emma", "Emma and Ellie laugh.", "new"), shot("Ellie", "Ellie giggles.", "same")]
+    scenes = scenario.parse(json.dumps({"shots": shots}), {"Emma": 1, "Ellie": 2})["scenes"]
+    assert [s["image"] for s in scenes] == ["yeni", "yeni", "yeni", "onceki", "yeni", "onceki"]
 
 
 def test_fast_animation_plan_workflow_and_real_ffmpeg_crop_stretch(tmp_path: Path):

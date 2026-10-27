@@ -61,6 +61,7 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
     names = {name.lower(): name for name in speakers if speakers[name]}
     scenes: list[dict] = []
     problems: list[str] = []
+    in_frame: set[str] = set()  # son çizilen görseldeki adı olan karakterler
     for i, shot in enumerate(shots, start=1):
         if not isinstance(shot, dict):
             problems.append(f"{i}. çekim bir nesne değil")
@@ -76,16 +77,23 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
             continue
         size = str(shot.get("shot", "")).strip().lower()
         motion = str(shot.get("motion", "")).strip()
+        description = str(shot.get("description", "")).strip()
+        image = "yeni" if i == 1 else IMAGE.get(str(shot.get("image", "")).strip().lower(), "yeni")
+        # "same" önceki görseli yeniden kullanır; konuşan o görselde yoksa replik başkasının yüzünde oynardı.
+        if image == "onceki" and speaker_name in NAMED and speaker_name not in in_frame:
+            image = "yeni"
+        if image == "yeni":
+            in_frame = {c for c in NAMED if re.search(rf"\b{c}\b", description)} | {speaker_name}
         scenes.append(
             {
                 "setting": str(shot.get("setting", "")).strip(),
-                "description": str(shot.get("description", "")).strip(),
+                "description": description,
                 "speaker": speaker_name,
                 "line": line,
                 "emotion": str(shot.get("emotion", "")).strip(),
                 "camera": CAMERA.get(size, ""),
                 "kind": "video" if motion else "kamera",
-                "image": "yeni" if i == 1 else IMAGE.get(str(shot.get("image", "")).strip().lower(), "yeni"),
+                "image": image,
                 "shot": SHOT.get(size, ""),
                 "motion": motion,
                 "sfx": sfx.normalize(shot.get("sfx")) if sfx.known(shot.get("sfx")) else "",
