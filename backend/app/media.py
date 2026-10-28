@@ -390,6 +390,8 @@ class Final:
 
 
 CHUNK_CLIPS = 30  # bundan fazla klip görüntüsü parça parça birleştirilir (tek FFmpeg grafiği kaldırmaz)
+# LTX'in sıkıştırılmış (Q4) modeli görüntüyü hafif yumuşatıyor; yalnız parlaklığa hafif keskinlik, renk ve altyazıya dokunmaz.
+SHARPEN = "unsharp=5:5:0.6:5:5:0.0"
 
 
 def _transition(job: Final, i: int) -> float:
@@ -459,15 +461,16 @@ def _video_track(job: Final, work: Path) -> Path:
 
 def compose(job: Final, work: Path) -> None:
     n = len(job.clips)
-    subs = f"ass={job.ass.name}," if job.ass else ""
+    # Keskinlik altyazıdan önce: yazılar sertleşmesin.
+    filters = f"{SHARPEN},ass={job.ass.name}," if job.ass else f"{SHARPEN},"
     if n > CHUNK_CLIPS:
         inputs = ["-i", str(_video_track(job, work))]
-        graph = [f"[0:v]{subs}format=yuv420p[vout]"]
+        graph = [f"[0:v]{filters}format=yuv420p[vout]"]
         voice_index = 1
     else:
         inputs = [x for c in job.clips for x in ("-i", str(c))]
         graph, label = _xfade_chain(job, 0, n)
-        graph.append(f"{label}{subs}format=yuv420p[vout]")
+        graph.append(f"{label}{filters}format=yuv420p[vout]")
         voice_index = n
     inputs += ["-i", str(job.voice)]
     if job.music:

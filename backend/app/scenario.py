@@ -159,6 +159,11 @@ MIN_REPEAT_SHARE = 0.05  # "Too long! Too long!" gibi tekrarlı replik oranı
 SHOT_TOLERANCE = 0.10
 MIN_SHOT_SLACK = 2  # kısa videoda (30 sn = 9 çekim) 1-2 çekim fark uyarı sayılmaz
 NAMED = ("Sam", "Emma", "Max", "Ellie", "Muffin")
+# DG Slow English karşılaştırması (28 Ekim): örnek kanalda yakın yüz ve sırttan / omuz üstü çekim çok, mekânlar dolu.
+ANGLE_BLOCK = 10  # her 10 çekimde:
+MIN_CLOSE = 3  # en az bu kadar "close"
+BACK_ANGLES = ("back", "over_shoulder")  # yeni görsellerden en az biri bu açılardan
+MIN_SETTING_PARTS = 4  # yer, zaman + renkli ayrıntılar (virgülle ayrılmış)
 
 
 def _words(line: str) -> list[str]:
@@ -254,6 +259,28 @@ def check(text: str, target_shots: int = 0) -> dict:
     for variants in exact.values():
         if len(variants) > 1:
             problems.append("Setting text must be identical for the same place: " + " / ".join(sorted(variants)))
+
+    few_close, no_back = [], []
+    for start in range(0, len(shots) - ANGLE_BLOCK + 1, ANGLE_BLOCK):
+        block = shots[start : start + ANGLE_BLOCK]
+        span = f"{start + 1}-{start + ANGLE_BLOCK}"
+        if sum(str(s.get("shot", "")).strip().lower() == "close" for s in block) < MIN_CLOSE:
+            few_close.append(span)
+        if not any(str(s.get("image", "")).strip().lower() != "same"
+                   and str(s.get("angle") or "").strip().lower() in BACK_ANGLES for s in block):
+            no_back.append(span)
+    if few_close:
+        problems.append(f'Shots {", ".join(few_close)}: fewer than {MIN_CLOSE} "close" shots per {ANGLE_BLOCK}; '
+                        "use close-ups for emotional moments.")
+    if no_back:
+        problems.append(f'Shots {", ".join(no_back)}: no new image with angle "back" or "over_shoulder" in these '
+                        f"{ANGLE_BLOCK} shots; add at least one.")
+
+    thin = sorted({v for vs in exact.values() for v in vs
+                   if v and len([p for p in v.split(",") if p.strip()]) < MIN_SETTING_PARTS})
+    if thin:
+        problems.append(f"Settings need at least {MIN_SETTING_PARTS} comma-separated parts (place, time and 2-3 "
+                        "colorful props or details, background people in public places): " + " / ".join(thin))
 
     return {"problems": problems, "fix_prompt": fix_prompt(problems) if problems else ""}
 

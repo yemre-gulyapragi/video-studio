@@ -1718,9 +1718,10 @@ def test_flux_workflow_chains_one_reference_per_character():
     text, regions = imaging.scene_prompt("3d", "they wave", "kitchen", [(1, "a boy"), (2, "a girl")], "flux")
     assert "reference image 2" in text and json.loads(regions) == [{"character_id": 1}, {"character_id": 2}]
     # Köpek iki kez çiziliyordu: kaç karakter olduğu ve kopya olmadığı açıkça söylenir.
-    assert "exactly 2 characters" in text and "only once" in text
+    assert "exactly 2 main characters" in text and "only once" in text
+    assert "Bright, colorful" in text and "background people" in text
     one, _ = imaging.scene_prompt("3d", "it runs", "room", [(1, "a puppy")], "flux")
-    assert "exactly 1 character" in one
+    assert "exactly 1 main character" in one
 
 
 def test_character_named_in_description_gets_a_reference():
@@ -1847,6 +1848,26 @@ def test_omniroute_first_then_direct_gemini(monkeypatch):
         gemini.generate_json("", models, "s", "p", {})
 
 
+def test_scenario_checker_counts_close_ups_back_angles_and_rich_settings():
+    from app import scenario
+
+    rich = "sunny park, afternoon, pink balloons, families on the grass"
+
+    def shot(shot_size="medium", image="same", angle="", setting=rich):
+        return {"setting": setting, "speaker": "Max", "line": "Wow! Wow!", "emotion": "shocked",
+                "image": image, "shot": shot_size, "angle": angle}
+
+    # 1-10: 3 yakın + omuz üstü yeni görsel -> sorun yok. 11-20: yakın az, "same" çekimdeki açı sayılmaz.
+    good_block = [shot("close", "new", "over_shoulder"), shot("close"), shot("close")] + [shot()] * 7
+    weak_block = [shot("close", "new", "front"), shot(angle="back")] + [shot()] * 8
+    problems = "\n".join(scenario.check(json.dumps({"shots": good_block + weak_block + [shot()] * 5}), 0)["problems"])
+    assert 'Shots 11-20: fewer than 3 "close"' in problems and "Shots 11-20: no new image" in problems
+    assert "1-10" not in problems and "21-" not in problems and "Settings need" not in problems
+
+    thin = "\n".join(scenario.check(json.dumps({"shots": [shot(setting="pumpkin patch, autumn")]}), 0)["problems"])
+    assert "Settings need at least 4" in thin and "pumpkin patch, autumn" in thin
+
+
 def test_scenario_checker_flags_style_problems():
     from app import scenario
 
@@ -1864,7 +1885,8 @@ def test_scenario_checker_flags_style_problems():
     nine = [{"setting": "park", "speaker": "Max", "line": "Wow! Wow!", "image": "new"}]
     assert not any("Çekim sayısı" in p for p in scenario.check(json.dumps({"shots": nine * 10}), 9)["problems"])
     assert any("Çekim sayısı 12" in p for p in scenario.check(json.dumps({"shots": nine * 12}), 9)["problems"])
-    good = json.dumps({"shots": [{"setting": "park", "speaker": "Max", "line": "Wow! Wow!", "image": "new"}]})
+    good = json.dumps({"shots": [{"setting": "park, afternoon, balloons, flower beds", "speaker": "Max",
+                                  "line": "Wow! Wow!", "image": "new"}]})
     assert scenario.check(good, 1) == {"problems": [], "fix_prompt": ""}
     assert scenario._thumbnail({"youtube": {"thumbnail_text": "What happened to Max?"}}) == "WHAT HAPPENED TO MAX?"
     bad = scenario.check("{bozuk", 0)
