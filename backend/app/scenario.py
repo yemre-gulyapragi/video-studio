@@ -180,6 +180,38 @@ def engagement(text: str) -> dict:
             "next_hook": str(series.get("next_hook", "")).strip()}
 
 
+MAX_THUMBNAILS = 3
+THUMB_TEXT_WORDS = 4
+
+
+def thumbnails(text: str) -> list[dict]:
+    """Kapak seçenekleri (29 Ekim): her biri characters (en çok 2 ad), description (kapağa özel an), text (konuşma
+    balonu, en çok 4 kelime), speaker (balon kimden; boşsa ilk karakter). YouTube'da Test ve Karşılaştır için 3 tane."""
+    try:
+        data = _merge_parts(text)
+    except ScenarioError:
+        return []
+    out = []
+    for t in data.get("thumbnails") or []:
+        if not isinstance(t, dict):
+            continue
+        names = [str(c).strip() for c in t.get("characters") or [] if str(c).strip()][:2]
+        description = str(t.get("description", "")).strip()
+        if names and description:
+            out.append({"characters": names, "description": description, "text": str(t.get("text", "")).strip(),
+                        "speaker": str(t.get("speaker", "")).strip() or names[0]})
+    return out[:MAX_THUMBNAILS]
+
+
+def episode(text: str) -> int:
+    """Dizideki bölüm numarası (kapakta EP 2); yoksa 0."""
+    try:
+        value = _merge_parts(text).get("episode")
+    except ScenarioError:
+        return 0
+    return value if isinstance(value, int) and value > 0 else 0
+
+
 # Kalıp hikaye ve DG kopyası olmasın (29 Ekim): bu replikler ve başlık kalıbı uyarı verir.
 CLICHES = ("sharing is caring", "the end", "happily ever after", "the lesson", "always remember", "never give up",
            "friends forever", "be yourself", "believe in yourself", "teamwork makes", "family is everything")
@@ -220,6 +252,16 @@ def _learning_problems(data: dict, shots: list[dict]) -> list[str]:
         problems.append('"vote" is missing: {"question", "a", "b"} — viewers choose the next episode in comments.')
     if not got["next_hook"]:
         problems.append('"series.next_hook" is missing: one short teaser line for the next episode.')
+
+    thumbs = thumbnails(raw_text)
+    if not thumbs:
+        problems.append('"thumbnails" is missing: 1-3 cover ideas, each {"characters": [max 2 names], "description": '
+                        '"extreme close-up of the funniest or most shocking moment", "text": "max 4 words"}.')
+    for k, t in enumerate(thumbs, 1):
+        if len(t["text"].split()) > THUMB_TEXT_WORDS:
+            problems.append(f'Thumbnail {k}: text "{t["text"]}" is too long; max {THUMB_TEXT_WORDS} words.')
+    if not episode(raw_text):
+        problems.append('"episode" is missing: the episode number in the series (shown as EP 2 on the cover).')
 
     beats = data.get("beats") if isinstance(data.get("beats"), dict) else {}
     valid = lambda key: [n for n in beats.get(key) or [] if isinstance(n, int) and 1 <= n <= n_shots]  # noqa: E731

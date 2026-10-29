@@ -2315,5 +2315,34 @@
    147,
    157
   ]
- }
+ },
+ "episode": 2,
+ "thumbnails": [
+  {
+   "characters": [
+    "Ellie"
+   ],
+   "speaker": "Ellie",
+   "text": "A monster?!",
+   "description": "Ellie screams in terror with huge eyes and both hands on her cheeks; behind her the old dark house's green door creaks open and a warm golden light spills out"
+  },
+  {
+   "characters": [
+    "Sam",
+    "Max"
+   ],
+   "speaker": "Sam",
+   "text": "I'm a pro!",
+   "description": "Sam falls backward off a wobbly wooden rocking chair into a big pile of orange autumn leaves, a light bulb flying from his hand; Max gasps in shock with his hands over his mouth"
+  },
+  {
+   "characters": [
+    "Emma",
+    "Rose"
+   ],
+   "speaker": "Emma",
+   "text": "My teacher?!",
+   "description": "Emma gasps with her jaw dropped and drops a cookie; Rose smiles at her in amazement in a cozy kitchen full of colorful cookies"
+  }
+ ]
 }

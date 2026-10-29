@@ -45,6 +45,24 @@ def render(card: str, props: dict, out: Path) -> None:
         raise CardError(f"{card} kartı render edilemedi: {(proc.stderr or proc.stdout).strip()[-400:]}")
 
 
+def still(card: str, props: dict, out: Path) -> None:
+    """Tek kare (kapak) JPEG olarak."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    props_file = out.with_suffix(".json")
+    props_file.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            [shutil.which("npx"), "remotion", "still", ENTRY, card, str(out), f"--props={props_file}",
+             "--image-format=jpeg", "--jpeg-quality=92", "--log=error"],
+            cwd=PROJECT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT,
+            creationflags=power.creationflags(media.NO_WINDOW),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CardError(f"{card} karesi {TIMEOUT} sn'de bitmedi") from exc
+    if proc.returncode != 0 or not out.exists():
+        raise CardError(f"{card} karesi render edilemedi: {(proc.stderr or proc.stdout).strip()[-400:]}")
+
+
 def vocabulary(manual_story: str) -> list[dict]:
     """Hazır senaryodaki kelime listesi (word + example). Senaryo yoksa ya da bozuksa boş."""
     from app import scenario

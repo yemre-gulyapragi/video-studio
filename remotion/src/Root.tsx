@@ -1,5 +1,6 @@
 import { Composition } from "remotion";
 import { Intro, Outro, PauseCard, QuizCard, RepeatCard, ReplayTitle, WordCard, cardMetadata } from "./Cards";
+import { Cover } from "./Cover";
 
 // İzleyici bölümlerinin kartları (29 Ekim); Studio'da önizleme için örnek değerler.
 const ENGAGEMENT = [
@@ -72,6 +73,25 @@ export const RemotionRoot = () => {
           height: 1080,
           next_hook: "Who is knocking on the door?",
           vote: { question: "What should happen next?", a: "Rose visits us", b: "Muffin runs away again" },
+        }}
+      />
+      <Composition
+        id="Kapak"
+        component={Cover}
+        durationInFrames={1}
+        fps={24}
+        width={1280}
+        height={720}
+        calculateMetadata={({ props }) => ({ width: props.width, height: props.height })}
+        defaultProps={{
+          image: "",
+          text: "A monster?!",
+          channel: "StoryNest English",
+          level: "A2",
+          episode: 2,
+          color: "#7B1FE8",
+          width: 1280,
+          height: 720,
         }}
       />
       {ENGAGEMENT.map(({ id, component }) => (

@@ -173,6 +173,38 @@ def flux_prompt(style: str, action: str, setting: str, tags: list[str], camera: 
     return " ".join(parts)
 
 
+# YouTube kapağı (29 Ekim, rakip kapak incelemesi): sahne görselleri kapak için fazla sakin ve uzaktı. Kapak ayrı
+# çizilir: yüze çok yakın, abartılı ifade, çizgi film efektleri, doygun renk; sol üçte bir konuşma balonuna boş kalır.
+THUMBNAIL_STYLE = (
+    "YouTube thumbnail for a cartoon series, extreme close-up: the characters' faces and upper bodies fill the right "
+    "two thirds of the frame, huge expressive eyes, very exaggerated cartoon facial expression, dynamic pose, "
+    "comic effect marks around the faces (sweat drops, motion lines, small stars or exclamation marks), "
+    "very saturated vivid colors, bright high-contrast lighting with a rim light, simple soft background that "
+    "matches the story, the left third of the frame is calm and uncluttered."
+)
+
+
+def thumbnail_prompt(style: str, description: str, tags: list[str]) -> str:
+    """Kapak görseli istemi; karakterler referans görsel sırasıyla (ilk karakter balonu söyler)."""
+    parts = [f"{style}.", THUMBNAIL_STYLE]
+    if tags:
+        who = "; ".join(f"{tag} (reference image {i + 1})" for i, tag in enumerate(tags))
+        parts.append(f"Characters: {who}. Keep each character's face, hair, clothes and colors exactly as in their "
+                     "reference image.")
+        count = f"exactly {len(tags)} main character" + ("s" if len(tags) > 1 else "")
+        parts.append(f"The image shows {count}, each appearing only once.")
+    parts.append(f"Moment: {description}.")
+    parts.append("No text, no letters, no captions, no watermark.")
+    return " ".join(parts)
+
+
+def thumbnail_job(session: Session, character_ids: list[int], prompt: str, seed: int) -> comfy.ImageJob:
+    width, height, out_width, out_height = FLUX_SIZES["16:9"]
+    refs = [ref for ref in (_reference(session, cid) for cid in character_ids) if ref]
+    return comfy.ImageJob(prompt, "", width, height, seed, model="flux", references=refs,
+                          out_width=out_width, out_height=out_height)
+
+
 def scene_prompt(
     style: str, action: str, setting: str, tags: list[tuple[int, str]], model: str = "sdxl", camera: str = ""
 ) -> tuple[str, str]:

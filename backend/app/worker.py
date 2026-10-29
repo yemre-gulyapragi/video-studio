@@ -22,7 +22,7 @@ from pathlib import Path
 from sqlmodel import Session, select
 
 from app import (cards, comfy, comfy_process, gpu, imaging, lips, ltx_gen, media, options, power, scenario, sfx, story,
-                 subtitles, video_gen, voice)
+                 subtitles, thumbs, video_gen, voice)
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
@@ -558,7 +558,7 @@ class Job:
         extra = scenario.engagement(v.manual_story) if v.story_mode == "senaryo" else scenario.engagement("")
         props = {
             "title": v.title or v.topic, "level": wf.english_level or "A2",
-            "channel": re.sub(r"\s*\(.*?\)\s*", " ", wf.name or "").strip(), "color": settings["brand_color"],
+            "channel": thumbs.channel_name(wf), "color": settings["brand_color"],
             "words": cards.vocabulary(v.manual_story) if v.story_mode == "senaryo" else [],
             "width": width, "height": height,
             "vote": extra["vote"], "next_hook": extra["next_hook"], "quiz": extra["quiz"],
@@ -655,6 +655,15 @@ class Job:
                    settings: dict) -> None:
         """Öğrenme kanalında yazılı kanal kapağı (kancadaki heyecanlı an); diğerlerinde ilk sahne görseli."""
         if wf.content_type == "ingilizce":
+            # Senaryoda kapak fikirleri varsa kapağa özel çizim (thumbs.py); olmazsa eski yazılı kapak.
+            try:
+                covers = thumbs.make(v, wf, work, settings["brand_color"])
+            except (comfy.ComfyError, cards.CardError, media.MediaError, OSError) as exc:
+                log.warning("Kapak çizilemedi, sahne görselinden kapak yapılıyor: %s", exc)
+                covers = []
+            if covers:
+                shutil.copyfile(covers[0], work / "kapak.jpg")
+                return
             teaser = next((s for s in scenes if s.tag == "LATER IN THIS EPISODE..."), None)
             image = upload_path(teaser.image_path) if teaser else None
             image = image or upload_path(scenes[0].image_path)
@@ -677,6 +686,8 @@ class Job:
             (folder / "ses").mkdir(exist_ok=True)
             shutil.copyfile(work / "final.mp4", folder / "final.mp4")
             shutil.copyfile(work / "kapak.jpg", folder / "kapak.jpg")
+            for extra in sorted(work.glob("kapak_[0-9].jpg")):  # Test ve Karşılaştır için kapak seçenekleri
+                shutil.copyfile(extra, folder / extra.name)
             (folder / "senaryo.txt").write_text(v.script, encoding="utf-8")
             notice = AI_NOTICE.get(wf.language or "tr", AI_NOTICE["tr"])
             publish = (v.publish_text or f"{v.title or v.topic}\n").rstrip("\n")

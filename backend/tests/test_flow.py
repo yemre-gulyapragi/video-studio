@@ -2522,6 +2522,8 @@ def _engaging_scenario(**over) -> dict:
         "vote": {"question": "What next?", "a": "Rose visits", "b": "Muffin runs"},
         "series": {"next_hook": "Who is at the door?"},
         "beats": {"surprise": [31], "funny": [12, 40]},
+        "episode": 2,
+        "thumbnails": [{"characters": ["Ellie"], "description": "Ellie screams at the dark door", "text": "A monster?!"}],
         "shots": shots,
     }
     data.update(over)
@@ -2549,7 +2551,8 @@ def test_learning_checker_wants_viewer_parts_and_no_cliches():
     assert scenario.check(good, 0, learning=True)["problems"] == base
     loose = json.dumps(_engaging_scenario(quiz=[], vote=None))
     assert scenario.check(loose, 0)["problems"] == base  # Etsy vb. öğrenme kanalı değil
-    data = _engaging_scenario(quiz=[], replay=None, vote=None, series={}, beats={},
+    data = _engaging_scenario(quiz=[], replay=None, vote=None, series={}, beats={}, episode=None,
+                              thumbnails=[{"characters": ["Max"], "description": "x", "text": "one two three four five"}],
                               youtube={"title": "Ellie Is Scared… Then Dad Does THIS! | Easy English"})
     data["shots"][89]["line"] = "Sharing is caring!"
     for s in data["shots"]:
@@ -2558,7 +2561,8 @@ def test_learning_checker_wants_viewer_parts_and_no_cliches():
     joined = "\n".join(scenario.check(json.dumps(data), 0, learning=True)["problems"])
     for part in ('0 shots have "repeat"', '0 shots have a "pause"', '"quiz" needs exactly 3', '"replay" is missing',
                  '"vote" is missing', '"series.next_hook" is missing', '"beats.surprise"', '"beats.funny"',
-                 'Shot 90: cliché "sharing is caring"', 'copies the "... Then Dad Does THIS!"'):
+                 'Shot 90: cliché "sharing is caring"', 'copies the "... Then Dad Does THIS!"',
+                 'Thumbnail 1: text "one two three four five" is too long', '"episode" is missing'):
         assert part in joined, part
 
 
@@ -2612,3 +2616,33 @@ def test_wrap_speeds_up_replay_piece(tmp_path: Path):
     out = tmp_path / "out.mp4"
     cards.wrap(src, out, [(0.0, 1.0), (1.0, 3.8, 1.4)], None, 0.25, tmp_path)
     assert abs(media.probe_duration(out) - (1.0 + 2.8 / 1.4)) < 0.15
+
+
+def test_thumbnails_are_drawn_for_each_idea_with_speaker_first(tmp_path: Path, monkeypatch):
+    # 29 Ekim: kapak sahne görselinden değil, kapağa özel FLUX çiziminden; balonu söyleyen karakter referans 1.
+    from types import SimpleNamespace
+
+    from app import scenario, thumbs
+
+    story_text = json.dumps({"episode": 3, "thumbnails": [
+        {"characters": ["Max", "Ellie"], "description": "Ellie screams", "text": "A monster?!", "speaker": "Ellie"},
+        {"characters": ["Nobody"], "description": "x", "text": "y"},
+        {"characters": ["Sam"], "description": "Sam falls off the chair", "text": "I'm a pro!"},
+    ], "shots": []})
+    assert [t["speaker"] for t in scenario.thumbnails(story_text)] == ["Ellie", "Nobody", "Sam"]
+    monkeypatch.setattr(imaging, "current_image_model", lambda: "flux")
+    monkeypatch.setattr(cards, "installed", lambda: True)
+    monkeypatch.setattr(thumbs.story, "speaker_options", lambda session, wf: {"Max": 3, "Ellie": 4, "Sam": 1, "Yok": None})
+    monkeypatch.setattr(imaging, "character_tag_for", lambda cid: f"tag{cid}")
+    jobs, stills = [], []
+    monkeypatch.setattr(imaging, "thumbnail_job", lambda session, ids, prompt, seed: (jobs.append((ids, prompt)), "job")[1])
+    monkeypatch.setattr(imaging, "render", lambda job: PNG)
+    monkeypatch.setattr(media, "run", lambda args, cwd=None: Path(args[-1]).write_bytes(b"jpg"))
+    monkeypatch.setattr(cards, "still", lambda card, props, out: (stills.append(props), out.write_bytes(b"kapak")))
+    v = SimpleNamespace(story_mode="senaryo", manual_story=story_text)
+    wf = SimpleNamespace(name="Puddle Street English (A2)", english_level="A2", style="3d", custom_style="")
+    covers = thumbs.make(v, wf, tmp_path, "#7B1FE8")
+    assert [c.name for c in covers] == ["kapak_1.jpg", "kapak_2.jpg"]  # "Nobody" kanalda yok, atlandı
+    assert jobs[0][0] == [4, 3] and "tag4 (reference image 1)" in jobs[0][1] and "Moment: Ellie screams" in jobs[0][1]
+    assert stills[0]["text"] == "A monster?!" and stills[0]["episode"] == 3 and stills[0]["channel"] == "Puddle Street English"
+    assert stills[1]["text"] == "I'm a pro!"
