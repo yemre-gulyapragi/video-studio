@@ -1,6 +1,6 @@
 import { Composition } from "remotion";
 import { Intro, Outro, PauseCard, QuizCard, RepeatCard, ReplayTitle, WordCard, cardMetadata } from "./Cards";
-import { Cover } from "./Cover";
+import { Banner, Cover } from "./Cover";
 
 // İzleyici bölümlerinin kartları (29 Ekim); Studio'da önizleme için örnek değerler.
 const ENGAGEMENT = [
@@ -92,6 +92,20 @@ export const RemotionRoot = () => {
           color: "#7B1FE8",
           width: 1280,
           height: 720,
+        }}
+      />
+      <Composition
+        id="Banner"
+        component={Banner}
+        durationInFrames={1}
+        fps={24}
+        width={2560}
+        height={1440}
+        defaultProps={{
+          image: "",
+          title: "Puddle Street English",
+          tagline: "Slow English Stories for A2 Learners",
+          color: "#7B1FE8",
         }}
       />
       {ENGAGEMENT.map(({ id, component }) => (

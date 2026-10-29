@@ -96,6 +96,51 @@ const Chip = ({ children, bg, fg, unit }: { children: React.ReactNode; bg: strin
   </div>
 );
 
+export type BannerProps = { image: string; title: string; tagline: string; color: string };
+
+// YouTube kanal banner'ı 2560x1440; her cihazda görünen güvenli alan ortadaki 1546x423. Yazı onun sol yarısında,
+// karakterler (FLUX görselinde sağda) sağ yarıda.
+export const Banner = ({ image, title, tagline, color }: BannerProps) => {
+  const safe = { left: (2560 - 1546) / 2, top: (1440 - 423) / 2, width: 1546, height: 423 };
+  return (
+    <AbsoluteFill style={{ background: INK }}>
+      <Img src={image} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "saturate(1.2)" }} />
+      <AbsoluteFill style={{ background: "linear-gradient(90deg, rgba(26,11,61,0) 15%, rgba(26,11,61,0.55) 35%, rgba(26,11,61,0.35) 55%, rgba(26,11,61,0) 70%)" }} />
+      <div
+        style={{
+          position: "absolute",
+          left: safe.left + 20,
+          top: safe.top,
+          width: safe.width * 0.58,
+          height: safe.height,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          fontFamily: FONT,
+        }}
+      >
+        <div style={{ color: YELLOW, fontSize: 118, lineHeight: 1.0, textShadow: `0 8px 0 ${INK}`, WebkitTextStroke: `4px ${INK}` }}>
+          {title}
+        </div>
+        <div
+          style={{
+            marginTop: 26,
+            alignSelf: "flex-start",
+            background: color,
+            color: "white",
+            fontSize: 40,
+            padding: "10px 26px",
+            borderRadius: 22,
+            border: `4px solid ${INK}`,
+          }}
+        >
+          {tagline}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 export const Cover = ({ image, text, channel, level, episode, color, height }: CoverProps) => {
   const unit = height / 7.2; // 720p'de 100 px
   return (
