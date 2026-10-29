@@ -21,7 +21,8 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app import cards, comfy, comfy_process, gpu, imaging, lips, ltx_gen, media, options, power, sfx, story, subtitles, video_gen, voice
+from app import (cards, comfy, comfy_process, gpu, imaging, lips, ltx_gen, media, options, power, scenario, sfx, story,
+                 subtitles, video_gen, voice)
 from app.db import UPLOAD_DIR, engine
 from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
@@ -526,11 +527,10 @@ class Job:
             work,
         )
         hook = sum(1 for s in scenes if s.tag == story.TEASER_TAG)
-        at, shift, extra = self.add_cards(v, wf, final, work, width, height, settings, music_path,
-                                   slots[hook].start if 0 < hook < len(slots) else 0.0)
-        if shift:  # açılış kartından sonraki altyazılar kart kadar kayar
-            srt_text = subtitles.srt([subtitles.Cue(c.start + shift, c.end + shift, c.words) if c.start >= at else c
-                                      for c in srt_cues])
+        inserts, extra = self.add_cards(v, wf, final, work, width, height, settings, music_path, scenes, slots, hook)
+        if inserts:  # araya giren kartlardan sonraki altyazılar kartlar kadar kayar
+            srt_text = subtitles.srt([subtitles.Cue(c.start + d, c.end + d, c.words) for c in srt_cues
+                                      for d in [sum(sec for at, sec in inserts if c.start >= at)]])
         self.make_cover(v, wf, scenes, work, width, height, settings)
         folder = self.deliver(v, wf, scenes, work, srt_text)
 
@@ -547,19 +547,30 @@ class Job:
             session.commit()
 
     def add_cards(self, v: Video, wf: Workflow, final: Path, work: Path, width: int, height: int, settings: dict,
-                  music: Path | None, hook_end: float) -> tuple[float, float, float]:
-        """İngilizce öğrenme videosuna Remotion kartları: kanca (0..hook_end) -> açılış kartı -> hikaye ->
-        kelime kartı -> kapanış. (açılış kartının girdiği an, açılış kartı süresi, kartların toplam süresi) döner;
-        altyazı o andan sonra açılış kartı kadar kayar. Kart yapılamazsa video kartsız kalır."""
+                  music: Path | None, scenes: list[Scene], slots: list[media.Slot],
+                  hook: int) -> tuple[list[tuple[float, float]], float]:
+        """İngilizce öğrenme videosuna Remotion kartları: kanca -> açılış kartı -> hikaye (arada Sıra sende ve
+        Dur ve düşün kartları) -> normal hızda tekrar -> mini test -> kelime kartı -> kapanış (oylama).
+        (araya giren kartlar: [(final videodaki an, süre)], eklenen toplam süre) döner; altyazı buna göre kayar.
+        Kart yapılamazsa video kartsız kalır."""
         if wf.content_type != "ingilizce" or settings["intro_cards"] != "true" or not cards.installed():
-            return 0.0, 0.0, 0.0
+            return [], 0.0
+        extra = scenario.engagement(v.manual_story) if v.story_mode == "senaryo" else scenario.engagement("")
         props = {
             "title": v.title or v.topic, "level": wf.english_level or "A2",
             "channel": re.sub(r"\s*\(.*?\)\s*", " ", wf.name or "").strip(), "color": settings["brand_color"],
             "words": cards.vocabulary(v.manual_story) if v.story_mode == "senaryo" else [],
             "width": width, "height": height,
+            "vote": extra["vote"], "next_hook": extra["next_hook"], "quiz": extra["quiz"],
         }
+        hook_end = slots[hook].start if 0 < hook < len(slots) else 0.0
         folder = work / "kartlar"
+        folder.mkdir(parents=True, exist_ok=True)
+
+        def end_of(n: int) -> float:  # senaryodaki n. çekimin final videodaki bitişi (kanca çekimleri başta)
+            slot = slots[hook + n - 1]
+            return slot.start + slot.length
+
         try:
             intro, outro, words = folder / "acilis.mp4", folder / "kapanis.mp4", folder / "kelimeler.mp4"
             opening = settings["opening"] == "true"
@@ -568,15 +579,52 @@ class Job:
             cards.render("Kapanis", props, outro)
             if props["words"]:
                 cards.render("KelimeKarti", props, words)
-            hook = [(0.0, hook_end)] if hook_end > 0 else []
-            layout = [*hook, *([intro] if opening else []), (hook_end, None), *([words] if props["words"] else []), outro]
+            # Hikaye içindeki duraklar: (an, kart). Aynı çekimde ikisi varsa önce tekrar, sonra soru.
+            stops: list[tuple[float, Path]] = []
+            for n in extra["repeat"]:
+                if hook + n - 1 < len(scenes):
+                    at, out = end_of(n), folder / f"tekrar_{n}.mp4"
+                    cards.render("SiraSende", {**props, "line": scenes[hook + n - 1].line,
+                                               "seconds": cards.repeat_seconds(scenes[hook + n - 1].audio_duration),
+                                               "image": cards.still_uri(final, at - 0.1, folder)}, out)
+                    stops.append((at, out))
+            for n, question in extra["pause"].items():
+                if hook + n - 1 < len(scenes):
+                    at, out = end_of(n), folder / f"dusun_{n}.mp4"
+                    cards.render("DurDusun", {**props, "question": question,
+                                              "image": cards.still_uri(final, at - 0.1, folder)}, out)
+                    stops.append((at, out))
+            stops.sort(key=lambda x: x[0])  # sıralama kararlı: aynı çekimde önce tekrar, sonra soru
+            body: list[cards.Piece] = []
+            cursor = hook_end
+            for at, card in stops:
+                body += [(cursor, at), card] if at > cursor else [card]
+                cursor = at
+            body.append((cursor, None))
+            tail: list[cards.Piece] = []
+            if extra["replay"] and hook + extra["replay"][1] - 1 < len(slots):
+                a, b = extra["replay"]
+                title_card = folder / "hizli_tekrar.mp4"
+                cards.render("HizliTekrar", props, title_card)
+                tail += [title_card, (slots[hook + a - 1].start, end_of(b), cards.REPLAY_SPEED)]
+            if props["quiz"]:
+                cards.render("Quiz", props, folder / "test.mp4")
+                tail.append(folder / "test.mp4")
+            hook_part = [(0.0, hook_end)] if hook_end > 0 else []
+            layout = [*hook_part, *([intro] if opening else []), *body, *tail,
+                      *([words] if props["words"] else []), outro]
             wrapped = work / "final_kartli.mp4"
             cards.wrap(final, wrapped, layout, music, _float(settings["music_volume"], 0.25), work)
         except (cards.CardError, media.MediaError) as exc:
             log.warning("Kartlar eklenemedi, video kartsız teslim ediliyor: %s", exc)
-            return 0.0, 0.0, 0.0
+            return [], 0.0
+        # Short kesici (scripts/short_kes.py) sesi kartsız videodan alır; altyazı zamanları ona göre.
+        shutil.copyfile(final, work / "final_kartsiz.mp4")
         wrapped.replace(final)
-        return hook_end, media.probe_duration(intro) if opening else 0.0, sum(media.probe_duration(p) for p in layout if isinstance(p, Path))
+        inserts = ([(hook_end, media.probe_duration(intro))] if opening else []) + [
+            (at, media.probe_duration(card)) for at, card in stops]
+        replayed = sum((p[1] - p[0]) / p[2] for p in tail if isinstance(p, tuple))
+        return inserts, sum(media.probe_duration(p) for p in layout if isinstance(p, Path)) + replayed
 
     def fast_cuts(self, wf: Workflow, scenes: list[Scene], clips: list[Path], work: Path, width: int, height: int,
                   every: float) -> list[Path]:

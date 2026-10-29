@@ -182,7 +182,8 @@ def check_scenario(data: ScenarioCheckIn, session: Session = Depends(get_session
     wf = session.get(Workflow, data.workflow_id)
     if not wf:
         raise HTTPException(404, "Workflow bulunamadı")
-    result = scenario.check(data.manual_story, story.scene_count(wf) if wf.scene_mode == "cekim" else 0)
+    result = scenario.check(data.manual_story, story.scene_count(wf) if wf.scene_mode == "cekim" else 0,
+                            learning=wf.content_type == "ingilizce")
     try:
         scenario.parse(data.manual_story, story.speaker_options(session, wf))
     except scenario.ScenarioError as exc:

@@ -149,6 +149,98 @@ def publish_text(data: dict) -> str:
     return text + "\n"
 
 
+def engagement(text: str) -> dict:
+    """İzleyiciyi işe katan bölümler (29 Ekim): çekim alanları "repeat" (Sıra sende: izleyici repliği tekrarlar) ve
+    "pause" (Dur ve düşün sorusu), bölüm alanları "quiz" (sonda 3 soru), "replay" (bir sahne normal hızda tekrar),
+    "vote" (sonraki bölüm oylaması) ve "series.next_hook" (gelecek bölüm merakı). Çekim numaraları 1'den başlar.
+    Senaryo yoksa ya da bozuksa hepsi boş döner; video bu bölümler olmadan üretilir."""
+    empty = {"repeat": [], "pause": {}, "quiz": [], "replay": None, "vote": None, "next_hook": ""}
+    try:
+        data = _merge_parts(text)
+    except ScenarioError:
+        return empty
+    shots = [s for s in data.get("shots") or [] if isinstance(s, dict)]
+    repeat = [n for n, s in enumerate(shots, 1) if s.get("repeat") is True and str(s.get("line", "")).strip()]
+    pause = {n: str(s["pause"]).strip() for n, s in enumerate(shots, 1)
+             if isinstance(s.get("pause"), str) and s["pause"].strip()}
+    quiz = []
+    for q in data.get("quiz") or []:
+        opts = [str(o).strip() for o in (q.get("options") or [])] if isinstance(q, dict) else []
+        answer = q.get("answer") if isinstance(q, dict) else None
+        if str(q.get("question", "")).strip() and len(opts) == 3 and all(opts) and answer in (0, 1, 2):
+            quiz.append({"question": str(q["question"]).strip(), "options": opts, "answer": answer})
+    span = data.get("replay")
+    replay = (tuple(span) if isinstance(span, list) and len(span) == 2 and all(isinstance(n, int) for n in span)
+              and 1 <= span[0] < span[1] <= len(shots) else None)
+    vote = data.get("vote")
+    vote = ({k: str(vote[k]).strip() for k in ("question", "a", "b")}
+            if isinstance(vote, dict) and all(str(vote.get(k, "")).strip() for k in ("question", "a", "b")) else None)
+    series = data.get("series") if isinstance(data.get("series"), dict) else {}
+    return {"repeat": repeat, "pause": pause, "quiz": quiz[:3], "replay": replay, "vote": vote,
+            "next_hook": str(series.get("next_hook", "")).strip()}
+
+
+# Kalıp hikaye ve DG kopyası olmasın (29 Ekim): bu replikler ve başlık kalıbı uyarı verir.
+CLICHES = ("sharing is caring", "the end", "happily ever after", "the lesson", "always remember", "never give up",
+           "friends forever", "be yourself", "believe in yourself", "teamwork makes", "family is everything")
+DG_TITLE = re.compile(r"\bthen\b.*\b(this|THIS)\b", re.I)
+REPEAT_EVERY, REPEAT_MAX_EVERY = 45, 20  # 180 çekimde 4-9 "Sıra sende"
+REPLAY_SHOTS = (8, 20)
+
+
+def _learning_problems(data: dict, shots: list[dict]) -> list[str]:
+    """İngilizce öğrenme kanalına özel kurallar: izleyici bölümleri, dizi bağı, sürpriz/komik an, klişe yasağı."""
+    problems: list[str] = []
+    n_shots = len(shots)
+    raw_text = json.dumps(data, ensure_ascii=False)
+    got = engagement(raw_text)
+    low, high = max(1, n_shots // REPEAT_EVERY), max(2, n_shots // REPEAT_MAX_EVERY)
+    if not low <= len(got["repeat"]) <= high:
+        problems.append(f'{len(got["repeat"])} shots have "repeat": true; use {low}-{high} (useful lines the viewer '
+                        "repeats out loud, spread through the episode).")
+    for n in got["repeat"]:
+        if len(str(shots[n - 1].get("line", "")).split()) > 6:
+            problems.append(f'Shot {n}: "repeat" line is too long for the viewer to repeat; max 6 words.')
+    if not 1 <= len(got["pause"]) <= 3:
+        problems.append(f'{len(got["pause"])} shots have a "pause" question; use 1-3 ("What will Ellie do?") '
+                        "right before a surprise.")
+    for n in got["pause"]:
+        if n > n_shots * 0.9:
+            problems.append(f'Shot {n}: "pause" question is too close to the end; ask it before the surprise.')
+    if len(got["quiz"]) != 3:
+        problems.append('"quiz" needs exactly 3 questions, each {"question", "options": [3 short answers], '
+                        '"answer": 0-2}, answered by the story.')
+    if not got["replay"]:
+        problems.append('"replay" is missing: [first shot, last shot] of a fun spoken scene replayed at real speed.')
+    else:
+        a, b = got["replay"]
+        if not REPLAY_SHOTS[0] <= b - a + 1 <= REPLAY_SHOTS[1]:
+            problems.append(f'"replay" covers {b - a + 1} shots; use {REPLAY_SHOTS[0]}-{REPLAY_SHOTS[1]}.')
+    if not got["vote"]:
+        problems.append('"vote" is missing: {"question", "a", "b"} — viewers choose the next episode in comments.')
+    if not got["next_hook"]:
+        problems.append('"series.next_hook" is missing: one short teaser line for the next episode.')
+
+    beats = data.get("beats") if isinstance(data.get("beats"), dict) else {}
+    valid = lambda key: [n for n in beats.get(key) or [] if isinstance(n, int) and 1 <= n <= n_shots]  # noqa: E731
+    if len(valid("surprise")) < 1:
+        problems.append('"beats.surprise" needs at least 1 shot number: a twist the viewer does not expect.')
+    if len(valid("funny")) < 2:
+        problems.append('"beats.funny" needs at least 2 shot numbers: real jokes or comic moments, not just smiles.')
+
+    for n, s in enumerate(shots, 1):
+        line = str(s.get("line", "")).lower()
+        hit = next((c for c in CLICHES if c in line), "")
+        if hit:
+            problems.append(f'Shot {n}: cliché "{hit}". End scenes with a character-driven joke or feeling, '
+                            "not a moral slogan.")
+    yt = data.get("youtube") if isinstance(data.get("youtube"), dict) else {}
+    if DG_TITLE.search(str(yt.get("title", ""))):
+        problems.append('YouTube title copies the "... Then Dad Does THIS!" formula of other channels; '
+                        "write our own title style.")
+    return problems
+
+
 # Senaryo kontrolcüsü: SENARIST_BILGI.md'deki tarz kurallarını denetler. Hata değil uyarıdır; senaryo yine
 # içe aktarılabilir. Uyarılar Claude'a geri yapıştırılıp düzelttirilir (fix_prompt).
 MAX_LINE_WORDS = 8
@@ -184,8 +276,9 @@ def _repeats(line: str, previous: str) -> bool:
     )
 
 
-def check(text: str, target_shots: int = 0) -> dict:
-    """Uyarılar ve Claude'a yapıştırılacak düzeltme istemi. JSON bozuksa tek uyarı o olur."""
+def check(text: str, target_shots: int = 0, learning: bool = False) -> dict:
+    """Uyarılar ve Claude'a yapıştırılacak düzeltme istemi. JSON bozuksa tek uyarı o olur.
+    learning: İngilizce öğrenme kanalı; izleyici bölümleri ve klişe kuralları da denetlenir."""
     try:
         data = _merge_parts(text)
     except ScenarioError as exc:
@@ -287,6 +380,8 @@ def check(text: str, target_shots: int = 0) -> dict:
         problems.append(f"Settings need at least {MIN_SETTING_PARTS} comma-separated parts (place, time and 2-3 "
                         "colorful props or details, background people in public places): " + " / ".join(thin))
 
+    if learning:
+        problems += _learning_problems(data, shots)
     return {"problems": problems, "fix_prompt": fix_prompt(problems) if problems else ""}
 
 

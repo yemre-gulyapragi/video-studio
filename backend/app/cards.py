@@ -60,7 +60,28 @@ def vocabulary(manual_story: str) -> list[dict]:
     ]
 
 
-Piece = Path | tuple[float, float | None]  # kart dosyası ya da final videonun [baş, son) aralığı (None: sonuna kadar)
+# Kart dosyası ya da final videonun [baş, son) aralığı (None: sonuna kadar). Üçüncü değer hız: 1.4 ise o parça
+# 1.4 kat hızlı oynar (normal hızda tekrar; yavaş seslendirme gerçek konuşma hızına yaklaşır).
+Piece = Path | tuple[float, float | None] | tuple[float, float, float]
+
+REPLAY_SPEED = 1.4
+REPEAT_SECONDS = (3.5, 6.0)
+
+
+def repeat_seconds(audio_duration: float) -> float:
+    """Sıra sende kartı: izleyicinin repliği söyleyebileceği kadar (yavaş okumadan biraz uzun)."""
+    low, high = REPEAT_SECONDS
+    return round(min(max(audio_duration * 1.6 + 1.0, low), high), 2)
+
+
+def still_uri(video: Path, at: float, work: Path) -> str:
+    """Videonun at saniyesindeki kare, Remotion props'una gömülecek JPEG data URI'si (Sıra sende arka planı)."""
+    import base64
+
+    out = work / f"kare_{at:.2f}.jpg"
+    media.run(["-ss", f"{max(at, 0):.3f}", "-i", str(video.resolve()), "-frames:v", "1", "-vf", "scale=960:-2",
+               "-q:v", "4", str(out)], cwd=work)
+    return "data:image/jpeg;base64," + base64.b64encode(out.read_bytes()).decode()
 
 
 def wrap(final: Path, out: Path, layout: list[Piece], music: Path | None, volume: float, work: Path) -> None:
@@ -92,12 +113,15 @@ def wrap(final: Path, out: Path, layout: list[Piece], music: Path | None, volume
             else:
                 graph.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{seconds:.3f}[a{i}]")
         else:
-            start, end = piece
+            start, end, *rest = piece
+            speed = rest[0] if rest else 1.0
             v, a = (f"[fv{span_i}]", f"[fa{span_i}]") if len(spans) > 1 else ("[0:v]", "[0:a]")
             span_i += 1
             cut = f"start={start:.3f}" + (f":end={end:.3f}" if end is not None else "")
-            graph.append(f"{v}trim={cut},setpts=PTS-STARTPTS,fps={media.FPS},format=yuv420p,setsar=1[v{i}]")
-            graph.append(f"{a}atrim={cut},asetpts=PTS-STARTPTS,{stereo}[a{i}]")
+            fast_v = f",setpts=PTS/{speed:.3f}" if speed != 1.0 else ""
+            fast_a = f",atempo={speed:.3f}" if speed != 1.0 else ""
+            graph.append(f"{v}trim={cut},setpts=PTS-STARTPTS{fast_v},fps={media.FPS},format=yuv420p,setsar=1[v{i}]")
+            graph.append(f"{a}atrim={cut},asetpts=PTS-STARTPTS{fast_a},{stereo}[a{i}]")
         labels.append(f"[v{i}][a{i}]")
     graph.append("".join(labels) + f"concat=n={len(layout)}:v=1:a=1[v][a]")
     script = work / "kartlar.txt"

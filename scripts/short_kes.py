@@ -115,6 +115,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def render(video_dir: Path, start: float, end: float, ass: Path, out: Path) -> None:
     length = end - start
+    # Kartlar (açılış, Sıra sende...) final.mp4'te araya girer; altyazı zamanları kartsız videoya göre.
+    sound = video_dir / "final_kartsiz.mp4"
+    if not sound.exists():
+        sound = video_dir / "final.mp4"
     graph = (
         f"[0:v]split=2[a][b];"
         f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2,eq=brightness=-0.12[bg];"
@@ -124,7 +128,7 @@ def render(video_dir: Path, start: float, end: float, ass: Path, out: Path) -> N
     )
     cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
            "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(video_dir / "goruntu.mp4"),
-           "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(video_dir / "final.mp4"),
+           "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(sound),
            "-filter_complex", graph, "-map", "[v]", "-map", "[aout]", "-r", "24",
            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "aac", "-b:a", "192k",
            "-movflags", "+faststart", str(out)]

@@ -1,6 +1,6 @@
 {
  "title": "Ellie Is Scared of the Dark House",
- "summary": "Cadılar Bayramı akşamı Ellie karanlık evden korkar; Muffin o eve kaçınca Sam'in 'kibar dedektif' planıyla kapıyı çalarlar. İçeride yalnız yaşayan nazik komşu Rose çıkar; Sam lambasını tamir eder, kurabiye yer, yeni bir dostluk kurarlar.",
+ "summary": "Cadılar Bayramı akşamı Ellie karanlık evden korkar; Muffin o eve kaçınca kapıyı çalarlar. İçeride yalnız yaşayan nazik komşu Rose çıkar; Sam lambasını tamir ederken yaprak yığınına düşer. Sürpriz: Rose, Emma'nın eski öğretmenidir. Sonda Rose tavan arasını göstereceğini söyler (gelecek bölüm).",
  "level": "A2",
  "theme": "neighbors and polite words",
  "vocabulary": [
@@ -51,8 +51,8 @@
   }
  ],
  "youtube": {
-  "title": "Ellie Is Scared of the Dark House… Then Dad Has a SECRET Plan! 😳 | Easy English Listening (A2)",
-  "description": "It's Halloween! Ellie is scared of the dark house at the end of the street. Then Muffin runs inside... Dad has a secret plan: polite detectives! Who lives in the dark house?\n\nLearn easy English with the Puddleby family. Slow, clear English for A2 learners: neighbors and polite words (please, thank you, you're welcome, nice to meet you).\n\n#SlowEnglish #EnglishListening #LearnEnglish #A2English #Halloween",
+  "title": "Who Lives in the Dark House? 🏠 Halloween Slow English Story (A2) | Puddlebys",
+  "description": "It's Halloween! Ellie is scared of the dark house at the end of the street. Then Muffin runs inside... Who lives there? And why does Mom know her?\n\nLearn easy English with the Puddleby family. Slow, clear English for A2 learners: neighbors and polite words (please, thank you, you're welcome, nice to meet you).\n🗣️ Say the lines with the characters\n🤔 Pause and guess what happens\n⚡ Hear a scene at real speed\n✏️ Quick quiz at the end — write your score in the comments!\n\n#SlowEnglish #EnglishListening #LearnEnglish #A2English #Halloween",
   "tags": [
    "slow english",
    "english listening",
@@ -369,7 +369,8 @@
    "image": "new",
    "shot": "medium",
    "angle": "side",
-   "sfx": "doorbell"
+   "sfx": "doorbell",
+   "repeat": true
   },
   {
    "n": 24,
@@ -986,7 +987,8 @@
    "image": "new",
    "shot": "medium",
    "angle": "over_shoulder",
-   "sfx": "knock"
+   "sfx": "knock",
+   "pause": "Who will open the door?"
   },
   {
    "n": 76,
@@ -1082,7 +1084,8 @@
    "motion": "smiles warmly",
    "emotion": "kind",
    "image": "same",
-   "shot": "close"
+   "shot": "close",
+   "repeat": true
   },
   {
    "n": 84,
@@ -1129,7 +1132,8 @@
    "emotion": "friendly",
    "image": "new",
    "shot": "medium",
-   "angle": "over_shoulder"
+   "angle": "over_shoulder",
+   "repeat": true
   },
   {
    "n": 88,
@@ -1500,7 +1504,8 @@
    "motion": "holds out a plate",
    "emotion": "kind",
    "image": "same",
-   "shot": "close"
+   "shot": "close",
+   "repeat": true
   },
   {
    "n": 119,
@@ -1790,7 +1795,8 @@
    "emotion": "cheerful",
    "image": "new",
    "shot": "medium",
-   "angle": "side"
+   "angle": "side",
+   "pause": "What will Emma say?"
   },
   {
    "n": 143,
@@ -1808,60 +1814,63 @@
    "n": 144,
    "setting": "Rose's cozy kitchen, Halloween evening, bright warm lamps, pink teapot, plates of colorful cookies, flowery wallpaper, old photos on a blue shelf",
    "speaker": "Emma",
-   "line": "Nice to meet you, Rose!",
-   "description": "Over Rose's shoulder: Emma smiles and takes the cookie.",
-   "motion": "takes the cookie",
-   "emotion": "friendly",
+   "line": "Rose? Mrs. Rose?!",
+   "description": "Over Rose's shoulder: Emma stares at Rose, shocked.",
+   "motion": "drops the cookie in shock",
+   "emotion": "shocked",
    "image": "new",
    "shot": "close",
-   "angle": "over_shoulder"
+   "angle": "over_shoulder",
+   "sfx": "gasp"
   },
   {
    "n": 145,
    "setting": "Rose's cozy kitchen, Halloween evening, bright warm lamps, pink teapot, plates of colorful cookies, flowery wallpaper, old photos on a blue shelf",
-   "speaker": "Emma",
-   "line": "Mmm! Pumpkin cookies!",
-   "description": "",
-   "motion": "takes a bite",
-   "emotion": "delighted",
-   "image": "same",
-   "shot": "close"
+   "speaker": "Rose",
+   "line": "Little Emma? My student?!",
+   "description": "Rose and Emma; Rose puts her hands on her cheeks.",
+   "motion": "puts her hands on her cheeks",
+   "emotion": "amazed",
+   "image": "new",
+   "shot": "close",
+   "angle": "front"
   },
   {
    "n": 146,
    "setting": "Rose's cozy kitchen, Halloween evening, bright warm lamps, pink teapot, plates of colorful cookies, flowery wallpaper, old photos on a blue shelf",
-   "speaker": "Ellie",
-   "line": "Mommy! She's not a monster!",
-   "description": "Ellie and Emma; Ellie tugs Emma's cardigan.",
-   "motion": "tugs Emma's cardigan",
-   "emotion": "excited",
-   "image": "new",
+   "speaker": "Emma",
+   "line": "Nice to meet you... again!",
+   "description": "",
+   "motion": "hugs Rose and laughs",
+   "emotion": "overjoyed",
+   "image": "same",
    "shot": "close",
    "angle": "low"
   },
   {
    "n": 147,
    "setting": "Rose's cozy kitchen, Halloween evening, bright warm lamps, pink teapot, plates of colorful cookies, flowery wallpaper, old photos on a blue shelf",
-   "speaker": "Emma",
-   "line": "A monster? Oh, Ellie!",
-   "description": "",
-   "motion": "laughs",
-   "emotion": "amused",
-   "image": "same",
-   "shot": "medium",
-   "sfx": "laugh"
+   "speaker": "Ellie",
+   "line": "Mommy was little?!",
+   "description": "Ellie and Max stare with open mouths.",
+   "motion": "opens her mouth wide",
+   "emotion": "shocked",
+   "image": "new",
+   "shot": "close",
+   "angle": "low"
   },
   {
    "n": 148,
    "setting": "Rose's cozy kitchen, Halloween evening, bright warm lamps, pink teapot, plates of colorful cookies, flowery wallpaper, old photos on a blue shelf",
-   "speaker": "Ellie",
-   "line": "She's our neighbor!",
-   "description": "Ellie smiles proudly.",
-   "motion": "smiles proudly",
-   "emotion": "proud",
+   "speaker": "Rose",
+   "line": "She was six. Like you!",
+   "description": "Rose and Ellie; Rose bends down to Ellie, laughing.",
+   "motion": "bends down and laughs",
+   "emotion": "amused",
    "image": "new",
-   "shot": "close",
-   "angle": "side"
+   "shot": "medium",
+   "angle": "side",
+   "sfx": "laugh"
   },
   {
    "n": 149,
@@ -1926,10 +1935,10 @@
    "n": 154,
    "setting": "Puddleby family living room, Halloween night, bright lamps on, candy bowl on the coffee table, orange and purple paper bats on the walls, colorful cushions on a green sofa",
    "speaker": "Sam",
-   "line": "Kids, what did we learn?",
+   "line": "Kids, best Halloween ever?",
    "description": "Over Max's shoulder: Sam sits on the edge of the coffee table.",
    "motion": "leans forward and smiles",
-   "emotion": "warm",
+   "emotion": "playful",
    "image": "new",
    "shot": "medium",
    "angle": "over_shoulder"
@@ -1938,10 +1947,10 @@
    "n": 155,
    "setting": "Puddleby family living room, Halloween night, bright lamps on, candy bowl on the coffee table, orange and purple paper bats on the walls, colorful cushions on a green sofa",
    "speaker": "Max",
-   "line": "Knock and say please!",
+   "line": "Yes! Best Halloween ever!",
    "description": "Max sits up proudly.",
-   "motion": "knocks on the air",
-   "emotion": "proud",
+   "motion": "jumps up on the sofa",
+   "emotion": "overjoyed",
    "image": "new",
    "shot": "close",
    "angle": "front"
@@ -1950,22 +1959,23 @@
    "n": 156,
    "setting": "Puddleby family living room, Halloween night, bright lamps on, candy bowl on the coffee table, orange and purple paper bats on the walls, colorful cushions on a green sofa",
    "speaker": "Ellie",
-   "line": "And say thank you!",
+   "line": "Mommy had a teacher! Ha!",
    "description": "Ellie and Max; Ellie raises her hand.",
-   "motion": "raises her hand high",
-   "emotion": "happy",
+   "motion": "points at Emma and giggles",
+   "emotion": "giggling",
    "image": "new",
    "shot": "close",
-   "angle": "side"
+   "angle": "side",
+   "sfx": "giggle"
   },
   {
    "n": 157,
    "setting": "Puddleby family living room, Halloween night, bright lamps on, candy bowl on the coffee table, orange and purple paper bats on the walls, colorful cushions on a green sofa",
    "speaker": "Emma",
-   "line": "And one more thing...",
+   "line": "Hey! I was a good student!",
    "description": "Emma and Ellie; Emma sits down next to her with a smile.",
-   "motion": "sits down and smiles",
-   "emotion": "warm",
+   "motion": "crosses her arms with a funny pout",
+   "emotion": "embarrassed",
    "image": "new",
    "shot": "medium",
    "angle": "low"
@@ -2145,7 +2155,8 @@
    "emotion": "hopeful",
    "image": "new",
    "shot": "close",
-   "angle": "side"
+   "angle": "side",
+   "repeat": true
   },
   {
    "n": 173,
@@ -2225,27 +2236,84 @@
   {
    "n": 179,
    "setting": "friendly neighborhood street, sunny next morning, red and yellow autumn leaves, colorful mailboxes, kids on bikes in the distance, bright blue sky",
-   "speaker": "Sam",
-   "line": "Remember: be kind to your neighbors.",
-   "description": "",
-   "motion": "winks at the camera",
-   "emotion": "warm",
-   "image": "same",
+   "speaker": "Rose",
+   "line": "After lunch... I show you my attic!",
+   "description": "Rose turns around with a secret smile, holding an old brass key.",
+   "motion": "holds up an old brass key",
+   "emotion": "mysterious",
+   "image": "new",
    "shot": "close",
-   "sfx": "ding"
+   "sfx": "ding",
+   "angle": "front"
   },
   {
    "n": 180,
    "setting": "friendly neighborhood street, sunny next morning, red and yellow autumn leaves, colorful mailboxes, kids on bikes in the distance, bright blue sky",
    "speaker": "Max",
-   "line": "Happy Halloween, everybody!",
-   "description": "Max waves at the camera with a big smile.",
-   "motion": "waves at the camera",
+   "line": "The attic?! Whoa!",
+   "description": "Max and Ellie look at each other with huge eyes.",
+   "motion": "grabs Ellie's arm in excitement",
    "emotion": "overjoyed",
    "image": "new",
    "shot": "close",
    "angle": "low",
-   "sfx": "applause"
+   "sfx": "gasp"
   }
- ]
+ ],
+ "quiz": [
+  {
+   "question": "Why do they go to the dark house?",
+   "options": [
+    "To get candy",
+    "To find Muffin",
+    "To fix a car"
+   ],
+   "answer": 1
+  },
+  {
+   "question": "Why is Rose's house dark?",
+   "options": [
+    "Her light is broken",
+    "She is a monster",
+    "She is sleeping"
+   ],
+   "answer": 0
+  },
+  {
+   "question": "Who was Emma's teacher?",
+   "options": [
+    "Rose",
+    "Sam",
+    "Ellie"
+   ],
+   "answer": 0
+  }
+ ],
+ "replay": [
+  96,
+  108
+ ],
+ "vote": {
+  "question": "What should happen next?",
+  "a": "Open Rose's attic",
+  "b": "Sam fixes Rose's car"
+ },
+ "series": {
+  "previously": "",
+  "next_hook": "What is in Rose's attic?"
+ },
+ "beats": {
+  "surprise": [
+   78,
+   144
+  ],
+  "funny": [
+   18,
+   81,
+   99,
+   106,
+   147,
+   157
+  ]
+ }
 }

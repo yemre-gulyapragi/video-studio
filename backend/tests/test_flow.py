@@ -2507,3 +2507,108 @@ def test_scenario_sfx_is_checked_kept_and_mixed_under_the_voice(tmp_path: Path, 
     assert v["status"] == "tamamlandi", v["error"]
     calls = [([(p.name, round(start, 2)) for p, start in effects], volume) for effects, volume in mixed]
     assert ([("gasp.wav", sfx.SFX_OFFSET)], 0.5) in calls  # kuyrukta önceki testlerin videoları da olabilir
+
+
+def _engaging_scenario(**over) -> dict:
+    shots = [{"setting": "park, afternoon, balloons, flower beds", "speaker": "Max", "line": f"Wow! Look {n}!",
+              "image": "new"} for n in range(1, 91)]
+    shots[9]["repeat"] = True
+    shots[49]["repeat"] = True
+    shots[29]["pause"] = "What will Ellie do?"
+    data = {
+        "youtube": {"title": "Ellie and the Dark House | Slow English Story (A2)"},
+        "quiz": [{"question": f"Q{k}?", "options": ["a", "b", "c"], "answer": k} for k in range(3)],
+        "replay": [60, 72],
+        "vote": {"question": "What next?", "a": "Rose visits", "b": "Muffin runs"},
+        "series": {"next_hook": "Who is at the door?"},
+        "beats": {"surprise": [31], "funny": [12, 40]},
+        "shots": shots,
+    }
+    data.update(over)
+    return data
+
+
+def test_engagement_reads_viewer_parts_from_scenario():
+    # 29 Ekim: Sıra sende, Dur ve düşün, mini test, normal hızda tekrar ve oylama senaryodan okunur.
+    from app import scenario
+
+    got = scenario.engagement(json.dumps(_engaging_scenario()))
+    assert got["repeat"] == [10, 50] and got["pause"] == {30: "What will Ellie do?"}
+    assert len(got["quiz"]) == 3 and got["quiz"][2]["answer"] == 2
+    assert got["replay"] == (60, 72) and got["vote"]["b"] == "Muffin runs" and got["next_hook"] == "Who is at the door?"
+    broken = scenario.engagement(json.dumps(_engaging_scenario(replay=[80, 200], quiz=[{"question": "x", "options": ["a"]}])))
+    assert broken["replay"] is None and broken["quiz"] == []
+    assert scenario.engagement("{bozuk")["repeat"] == []
+
+
+def test_learning_checker_wants_viewer_parts_and_no_cliches():
+    from app import scenario
+
+    good = json.dumps(_engaging_scenario())
+    base = scenario.check(good, 0)["problems"]  # açı/yakın plan kuralları bu testin konusu değil
+    assert scenario.check(good, 0, learning=True)["problems"] == base
+    loose = json.dumps(_engaging_scenario(quiz=[], vote=None))
+    assert scenario.check(loose, 0)["problems"] == base  # Etsy vb. öğrenme kanalı değil
+    data = _engaging_scenario(quiz=[], replay=None, vote=None, series={}, beats={},
+                              youtube={"title": "Ellie Is Scared… Then Dad Does THIS! | Easy English"})
+    data["shots"][89]["line"] = "Sharing is caring!"
+    for s in data["shots"]:
+        s.pop("repeat", None)
+        s.pop("pause", None)
+    joined = "\n".join(scenario.check(json.dumps(data), 0, learning=True)["problems"])
+    for part in ('0 shots have "repeat"', '0 shots have a "pause"', '"quiz" needs exactly 3', '"replay" is missing',
+                 '"vote" is missing', '"series.next_hook" is missing', '"beats.surprise"', '"beats.funny"',
+                 'Shot 90: cliché "sharing is caring"', 'copies the "... Then Dad Does THIS!"'):
+        assert part in joined, part
+
+
+def test_cards_are_placed_inside_the_story_and_replay_runs_fast(tmp_path: Path, monkeypatch):
+    # Sıra sende ve Dur ve düşün kartları çekimin bittiği anda araya girer; altyazı o kartlar kadar kayar.
+    from types import SimpleNamespace
+
+    rendered, layouts = [], []
+    monkeypatch.setattr(cards, "installed", lambda: True)
+    monkeypatch.setattr(cards, "render", lambda card, props, out: (rendered.append((card, props)), out.parent.mkdir(
+        parents=True, exist_ok=True), out.write_bytes(b"x")))
+    monkeypatch.setattr(cards, "still_uri", lambda video, at, work: f"kare@{at:.2f}")
+
+    def fake_wrap(final, out, layout, music, volume, work):
+        layouts.append(layout)
+        out.write_bytes(b"kartli")
+
+    monkeypatch.setattr(cards, "wrap", fake_wrap)
+    monkeypatch.setattr(media, "probe_duration", lambda p: 100.0 if p.name.startswith("final") and p.read_bytes() == b"kartli"
+                        else 60.0 if p.name.startswith("final") else 4.0)
+    data = _engaging_scenario()
+    v = SimpleNamespace(manual_story=json.dumps(data), story_mode="senaryo", title="T", topic="T")
+    wf = SimpleNamespace(content_type="ingilizce", english_level="A2", name="Puddlebys (A2)")
+    scenes = [SimpleNamespace(line=f"line {k}", audio_duration=1.5) for k in range(93)]  # 3 kanca + 90 çekim
+    slots = [media.Slot(start=k * 2.0, length=2.0, clip=2.0) for k in range(93)]
+    final = tmp_path / "final.mp4"
+    final.write_bytes(b"ham")
+    settings = {"intro_cards": "true", "opening": "true", "brand_color": "#7B1FE8", "music_volume": "0.25"}
+    inserts, extra = worker.Job.add_cards(None, v, wf, final, tmp_path, 1920, 1080, settings, None, scenes, slots, 3)
+    layout = layouts[0]
+    names = [p.name if isinstance(p, Path) else p for p in layout]
+    # kanca 0-6 sn, açılış, 10. çekimin sonuna kadar (3+10 = 13. sahne biter: 26 sn), Sıra sende, ...
+    assert names[:4] == [(0.0, 6.0), "acilis.mp4", (6.0, 26.0), "tekrar_10.mp4"]
+    assert names[4:6] == [(26.0, 66.0), "dusun_30.mp4"] and names[6] == (66.0, 106.0) and names[7] == "tekrar_50.mp4"
+    assert names[8] == (106.0, None) and names[9] == "hizli_tekrar.mp4" and names[10] == (124.0, 150.0, cards.REPLAY_SPEED)
+    assert names[11:] == ["test.mp4", "kapanis.mp4"]
+    repeat = next(p for c, p in rendered if c == "SiraSende")
+    assert repeat["line"] == "line 12" and repeat["seconds"] == cards.repeat_seconds(1.5) and repeat["image"] == "kare@25.90"
+    outro = next(p for c, p in rendered if c == "Kapanis")
+    assert outro["vote"]["a"] == "Rose visits" and outro["next_hook"] == "Who is at the door?"
+    assert inserts == [(6.0, 4.0), (26.0, 4.0), (66.0, 4.0), (106.0, 4.0)]
+    assert extra == pytest.approx(4.0 * 7 + 26.0 / cards.REPLAY_SPEED)  # 7 kart (kelime listesi yok) + hızlı tekrar
+    assert (tmp_path / "final_kartsiz.mp4").read_bytes() == b"ham"
+
+
+def test_wrap_speeds_up_replay_piece(tmp_path: Path):
+    # Normal hızda tekrar: parça 1.4 kat hızlı oynar (görüntü ve ses birlikte).
+    src = tmp_path / "final.mp4"
+    media.run(["-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=4", "-f", "lavfi", "-i",
+               "sine=frequency=440:duration=4", "-c:v", "libx264", "-c:a", "aac", "-shortest", str(src)], cwd=tmp_path)
+    out = tmp_path / "out.mp4"
+    cards.wrap(src, out, [(0.0, 1.0), (1.0, 3.8, 1.4)], None, 0.25, tmp_path)
+    assert abs(media.probe_duration(out) - (1.0 + 2.8 / 1.4)) < 0.15
