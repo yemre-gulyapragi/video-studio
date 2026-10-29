@@ -25,6 +25,7 @@ init_db()
 client = TestClient(app)
 REAL_PUNCH_CUTS = media.punch_cuts  # fake_media taklit eder; gerçek FFmpeg testi için
 REAL_MAKE_CLIP = video_gen.make_clip  # fake_ltx her testte taklidiyle değiştirir
+REAL_LTX_RUN = ltx_gen.run  # her testte engellenir; GPU hatasından toparlanma testi gerçeğini kullanır
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
 WAV = b"RIFF" + b"0" * 32
@@ -1946,6 +1947,65 @@ def test_ltx23_makes_all_moving_shots_in_one_batch_with_their_voices(tmp_path: P
     assert "no new objects" in video_gen.prompt_system("ltx23") and "walking a few steps" not in video_gen.prompt_system("ltx23")
 
 
+def test_ltx_restarts_engine_after_gpu_fault_and_finishes_remaining_clips(tmp_path: Path, monkeypatch):
+    # 28 Ekim: 138. klipte CUDA "illegal memory access"; bozulan süreç kalan 42 klibi de düşürdü.
+    cuda = "CUDA error: an illegal memory access was encountered"
+    calls, results = [], []
+
+    def run_batch(command, payload, on_result, should_stop=lambda: False, **kwargs):
+        ids = [item["id"] for item in payload["items"]]
+        calls.append(ids)
+        for i in ids:
+            if len(calls) == 1 and i == 3:
+                on_result({"id": i, "ok": False, "error": cuda})
+                break  # runner GPU hatasında durur
+            if i == 5:
+                on_result({"id": i, "ok": False, "error": "çıktı yok"})  # sıradan hata: yeniden denenmez
+            elif not (len(calls) == 1 and i > 3):
+                on_result({"id": i, "ok": True})
+
+    monkeypatch.setattr(ltx_gen, "installed", lambda: True)
+    monkeypatch.setattr(comfy_process, "stop", lambda: None)
+    monkeypatch.setattr(voice, "run_batch", run_batch)
+    items = [{"id": i} for i in range(1, 7)]
+    REAL_LTX_RUN(items, tmp_path, results.append)
+    assert calls == [[1, 2, 3, 4, 5, 6], [3, 4, 5, 6]]
+    assert sorted((r["id"], r["ok"]) for r in results) == [(1, True), (2, True), (3, True), (4, True), (5, False), (6, True)]
+
+    # Hata hiç geçmezse sonsuz döngü yok: birkaç denemeden sonra kalan klipler hata olarak bildirilir.
+    calls.clear(), results.clear()
+    monkeypatch.setattr(voice, "run_batch", lambda c, p, on_result, *a, **k: (
+        calls.append(1), on_result({"id": p["items"][0]["id"], "ok": False, "error": cuda})))
+    REAL_LTX_RUN([{"id": 1}, {"id": 2}], tmp_path, results.append)
+    assert len(calls) == ltx_gen.GPU_RESTARTS + 1
+    assert sorted(r["id"] for r in results if not r["ok"]) == [1, 2] and all(cuda in r["error"] for r in results)
+
+    # Süreç çökerse (bitti satırı gelmeden) de yeniden başlatılır.
+    calls.clear(), results.clear()
+
+    def crash_once(command, payload, on_result, *a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise voice.VoiceError("LTX motoru beklenmedik şekilde kapandı (kod 3)")
+        for item in payload["items"]:
+            on_result({"id": item["id"], "ok": True})
+
+    monkeypatch.setattr(voice, "run_batch", crash_once)
+    REAL_LTX_RUN([{"id": 1}], tmp_path, results.append)
+    assert len(calls) == 2 and results == [{"id": 1, "ok": True}]
+
+
+def test_ltx_runner_stops_after_gpu_fault():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ltx_runner", Path(__file__).parents[1] / "sidecar" / "ltx_runner.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    assert runner.gpu_fault("CUDA error: an illegal memory access was encountered")
+    assert runner.gpu_fault("CUDA out of memory. Tried to allocate 2.00 GiB")
+    assert not runner.gpu_fault("çıktı yok")
+
+
 def test_scenario_import_skips_gemini(tmp_path: Path, monkeypatch):
     from sqlmodel import Session
 
@@ -2129,6 +2189,42 @@ def test_image_check_review_is_fail_open(monkeypatch, tmp_path: Path):
     assert REAL_REVIEW("k", ["m"], PNG, [("Muffin", tmp_path / "m.png")], "p") == (True, "")
     monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: ({"figures": [], "defects": []}, "m"))
     assert REAL_REVIEW("k", ["m"], PNG, [("Sam", tmp_path / "s.png")], "p") == (False, "Sam görselde yok.")
+
+
+def test_image_check_rejects_dark_frames_even_without_gemini(monkeypatch, tmp_path: Path):
+    # Video 9 (29 Ekim): akşam mutfak sahneleri neredeyse siyah çizildi (ortalama parlaklık 26-47), video giderek karardı.
+    monkeypatch.setattr(image_check.media, "shrink_image", lambda src, dst, side: dst.write_bytes(b"jpg"))
+    monkeypatch.setattr(image_check.media, "brightness", lambda path: 31.0)
+
+    def down(*args, **kwargs):
+        raise gemini.GeminiError("kota bitti")
+
+    monkeypatch.setattr(gemini, "generate_json", down)
+    ok, note = REAL_REVIEW("k", ["m"], PNG, [], "p")
+    assert ok is False and "karanlık" in note
+    monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: ({"figures": [], "defects": []}, "m"))
+    ok, note = REAL_REVIEW("k", ["m"], PNG, [], "p")
+    assert ok is False and "karanlık" in note
+    monkeypatch.setattr(image_check.media, "brightness", lambda path: 110.0)
+    assert REAL_REVIEW("k", ["m"], PNG, [], "p") == (True, "")
+    monkeypatch.setattr(image_check.media, "brightness", lambda path: None)  # ölçülemezse engel olmaz
+    assert REAL_REVIEW("k", ["m"], PNG, [], "p") == (True, "")
+
+
+def test_image_prompt_asks_for_bright_lighting_at_any_time_of_day():
+    prompt = imaging.flux_prompt("3d", "the girl laughs", "kitchen, evening", ["girl"])
+    assert imaging.BRIGHT_LIGHTING in prompt
+    assert "night" in imaging.PROMPT_SYSTEM.split("scenes[].setting")[1].split("\n")[0]
+
+
+def test_brightness_reads_mean_luma_of_an_image(tmp_path: Path):
+    if not media.tool():
+        pytest.skip("ffmpeg yok")
+    dark, light = tmp_path / "d.png", tmp_path / "l.png"
+    media.run(["-f", "lavfi", "-i", "color=c=0x101010:s=64x36", "-frames:v", "1", str(dark)])
+    media.run(["-f", "lavfi", "-i", "color=c=0xE0E0E0:s=64x36", "-frames:v", "1", str(light)])
+    assert media.brightness(dark) < 40 < 180 < media.brightness(light)
+    assert media.brightness(tmp_path / "yok.png") is None
 
 
 def test_scenario_camera_angle_goes_to_the_front_of_the_image_prompt():

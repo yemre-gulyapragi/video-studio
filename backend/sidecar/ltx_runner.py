@@ -14,6 +14,12 @@ import traceback
 from pathlib import Path
 
 PREFIX = "@@ "
+# Bu hatalardan sonra süreçteki CUDA bağlamı bozulur; sonraki her öğe de anında düşer (28 Ekim, 138. klip).
+GPU_FAULTS = ("CUDA error", "CUDA out of memory", "cudaError", "illegal memory access")
+
+
+def gpu_fault(error: str) -> bool:
+    return any(marker in error for marker in GPU_FAULTS)
 
 
 def emit(msg: dict) -> None:
@@ -56,15 +62,18 @@ def main() -> None:
             result = session.submit_task(settings_for(item, job["model_type"])).result()
             files = [Path(f) for f in (result.generated_files or []) if str(f).endswith(".mp4")]
             if not result.success or not files:
-                errors = "; ".join(e.message for e in result.errors) or "çıktı yok"
-                emit({"id": item["id"], "ok": False, "error": errors})
+                error = "; ".join(e.message for e in result.errors) or "çıktı yok"
+            else:
+                Path(item["out"]).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(files[-1]), item["out"])
+                emit({"id": item["id"], "ok": True})
                 continue
-            Path(item["out"]).parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(files[-1]), item["out"])
-            emit({"id": item["id"], "ok": True})
         except Exception as exc:  # noqa: BLE001 - bir öğenin hatası diğerlerini durdurmaz
             traceback.print_exc()
-            emit({"id": item["id"], "ok": False, "error": str(exc)})
+            error = str(exc)
+        emit({"id": item["id"], "ok": False, "error": error})
+        if gpu_fault(error):
+            break  # kalanlar yeni süreçte üretilir (app/ltx_gen.py)
     emit({"done": True})
 
 

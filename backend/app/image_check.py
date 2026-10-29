@@ -16,6 +16,9 @@ log = logging.getLogger("videostudio.image_check")
 MAX_RETRIES = 2
 CHECK_SIDE = 768
 TIMEOUT = 90
+# Video 9 (29 Ekim): akşam mutfak sahneleri 26-47 parlaklıkta çizildi, video sonuna doğru neredeyse siyahtı;
+# aydınlık sahneler ~105. Gemini'ye sormadan kodda ölçülür, Gemini yoksa da yakalanır.
+DARK_LIMIT = 60
 
 # "Hata var mı?" diye sorunca iki aynı köpeği kaçırdı (sahne 110); her karakteri tek tek saydırmak gerekiyor.
 SYSTEM = """You are a strict quality reviewer for frames of a 3D animated children's cartoon.
@@ -75,8 +78,12 @@ def review(api_key: str, models: list, frame: bytes, refs: list[tuple[str, Path]
     """(geçti mi, Türkçe not). None: denetlenemedi (Gemini/OmniRoute yok, kota, okunamayan görsel)."""
     raw = DATA_DIR / "tmp" / "denetim_kare.png"
     raw.parent.mkdir(exist_ok=True)
+    dark: list[str] = []
     try:
         raw.write_bytes(frame)
+        level = media.brightness(raw)
+        if level is not None and level < DARK_LIMIT:
+            dark = ["Görsel çok karanlık."]
         images = [_jpeg(raw, "kare")] + [_jpeg(path, f"ref{i}") for i, (_, path) in enumerate(refs)]
         listed = "\n".join(f"Reference image {i + 1}: {name}" for i, (name, _) in enumerate(refs)) or "No main characters."
         # Doğrudan Gemini önce: OmniRoute üzerinden yan yana iki aynı köpek tek sayıldı ve cevaba önceki
@@ -87,8 +94,8 @@ def review(api_key: str, models: list, frame: bytes, refs: list[tuple[str, Path]
         )
     except Exception as exc:  # denetim üretimi asla durdurmaz
         log.warning("Görsel denetlenemedi: %s", exc)
-        return None, "Otomatik kontrol yapılamadı"
+        return (False, dark[0]) if dark else (None, "Otomatik kontrol yapılamadı")
     finally:
         raw.unlink(missing_ok=True)
-    problems = problems_of(data, [name for name, _ in refs])
+    problems = dark + problems_of(data, [name for name, _ in refs])
     return (False, " ".join(problems)) if problems else (True, "")

@@ -39,6 +39,11 @@ PALETTE = (
     "Bright, colorful, saturated palette: mix pinks, blues, purples, greens and yellows across the scene, "
     "never one dominant color tone; keep the setting's time of day."
 )
+# Video 9 (29 Ekim): "keep the setting's time of day" akşam sahnelerini neredeyse siyah çizdirdi.
+BRIGHT_LIGHTING = (
+    "Bright, clear animated-movie lighting with soft shadows, even indoors, in the evening or at night "
+    "(lamps on, glowing windows, moonlit blue sky); faces always well lit, never a dark or murky frame."
+)
 LIVELY_BACKGROUND = (
     "Lively background full of small details; where the place would naturally have them, small distant background "
     "people or animals go about their day, generic strangers who look nothing like the main characters."
@@ -74,7 +79,7 @@ PROMPT_BATCH = 15  # görsel istemleri bu kadar sahnelik gruplarla yazılır (Fl
 
 PROMPT_SYSTEM = """You write image prompts for SDXL (Stable Diffusion XL). Output English only.
 - characters[].tag: compact appearance tag translated from the Turkish description: age, gender or species, hair, clothing, colors, distinctive features. 8-20 words. No names, no art-style words.
-- scenes[].setting: where and when, 10-22 words, comma-separated: place, time of day, lighting, weather, 2-3 colorful props or details of the place (e.g. balloons, flower beds, striped awnings, painted signs) and, in public places, background people. Use the exact same wording for the same location across scenes so backgrounds stay consistent.
+- scenes[].setting: where and when, 10-22 words, comma-separated: place, time of day, bright lighting (even at night: lamps on, glowing windows), weather, 2-3 colorful props or details of the place (e.g. balloons, flower beds, striped awnings, painted signs) and, in public places, background people. Use the exact same wording for the same location across scenes so backgrounds stay consistent.
 - scenes[].action: 8-25 words, comma-separated: shot framing (from the camera note), what the subject does, facial expression, mood. Refer to characters only with a short noun ("the girl", "the owl"); never describe their appearance (added automatically).
 - If the camera note has an angle after "·" (önden, yandan, arkadan, omuz üstünden, gözünden, alttan, üstten), the camera angle sentence is added automatically: write only the framing size, never a different angle, and keep the action consistent with it (e.g. in "omuz üstünden" the speaker faces the camera; in "gözünden" the viewer is not in characters, only their hands may be mentioned).
 - Use the given frame. For vertical frames prefer medium or wide shots; never extreme close-ups (the model duplicates the character).
@@ -144,7 +149,7 @@ def camera_sentence(angle: str, ids: list[int], speaker_id: int | None) -> str:
 def flux_prompt(style: str, action: str, setting: str, tags: list[str], camera: str = "") -> str:
     """FLUX Kontext doğal dil ister. Karakterler referans görsellerle aynı sırada (soldan sağa) anılır.
     Kamera açısı en başta: sonda kalınca model karakteri referanstaki gibi önden çiziyordu."""
-    parts = [f"{style}, cinematic composition, rich detailed background.", PALETTE, LIVELY_BACKGROUND]
+    parts = [f"{style}, cinematic composition, rich detailed background.", PALETTE, BRIGHT_LIGHTING, LIVELY_BACKGROUND]
     if camera:
         parts.append(camera)
     if setting:

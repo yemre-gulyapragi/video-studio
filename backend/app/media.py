@@ -338,6 +338,22 @@ def shrink_image(src: Path, dst: Path, max_side: int) -> None:
          "-frames:v", "1", "-q:v", "3", str(dst)])
 
 
+def brightness(src: Path) -> float | None:
+    """Görselin ortalama parlaklığı (0-255). Okunamazsa None."""
+    exe = tool()
+    if not exe:
+        return None
+    proc = subprocess.run(
+        [exe, "-hide_banner", "-loglevel", "error", "-i", str(src), "-vf", "scale=64:36,format=gray",
+         "-frames:v", "1", "-f", "rawvideo", "-"],
+        capture_output=True,
+        creationflags=NO_WINDOW,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    return sum(proc.stdout) / len(proc.stdout)
+
+
 def to_voice_pcm(src: Path, dst: Path) -> None:
     run(["-i", str(src), "-ac", "1", "-ar", str(VOICE_RATE), "-sample_fmt", "s16", str(dst)])
 

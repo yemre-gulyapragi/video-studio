@@ -118,6 +118,7 @@ const WordRow = ({ word, example, unit, color }: Word & { unit: number; color: s
           padding: `${unit * 0.06}px ${unit * 0.25}px`,
           borderRadius: unit * 0.18,
           fontSize: unit * 0.5,
+          whiteSpace: "nowrap",
         }}
       >
         {word}
@@ -132,7 +133,9 @@ export const WordCard = ({ level, color, words, width, height }: CardProps) => {
   const { fps } = useVideoConfig();
   const shown = words.slice(0, MAX_WORDS);
   const vertical = height > width;
-  const unit = Math.min(width, height) / (shown.length > 6 && !vertical ? 12 : 10);
+  // Video 9: yatayda 9 kelime tek sütuna sığmadı, sonuncusu ekran altında kesildi. 6'dan fazlası iki sütun.
+  const twoColumns = shown.length > 6 && !vertical;
+  const unit = Math.min(width, height) / (twoColumns ? 11 : 10);
   return (
     <AbsoluteFill style={{ fontFamily: FONT, padding: unit * 0.8, paddingTop: unit * 1.8 }}>
       <Background color={color} />
@@ -140,7 +143,15 @@ export const WordCard = ({ level, color, words, width, height }: CardProps) => {
       <div style={{ color: YELLOW, fontSize: unit * 0.85, marginBottom: unit * 0.4, scale: pop(frame, 0, fps) }}>
         Words in this video
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: unit * 0.22 }}>
+      <div
+        style={{
+          display: "grid",
+          gridAutoFlow: "column",
+          gridTemplateRows: `repeat(${twoColumns ? Math.ceil(shown.length / 2) : shown.length}, auto)`,
+          gridTemplateColumns: twoColumns ? "1fr 1fr" : "1fr",
+          gap: `${unit * 0.22}px ${unit * 0.5}px`,
+        }}
+      >
         {shown.map((w, i) => (
           <Sequence key={i} from={Math.round((HEADER_SECONDS + i * WORD_SECONDS) * fps)} layout="none">
             <WordRow word={w.word} example={w.example} unit={unit} color={color} />
@@ -160,7 +171,16 @@ export const Outro = ({ channel, color, width, height, level }: CardProps) => {
       <Background color={color} />
       <Badge level={level} color={color} size={unit} />
       <div style={{ color: "white", fontSize: unit * 0.9, scale: pop(frame, 0, fps) }}>Great job!</div>
-      <div style={{ color: "white", fontSize: unit * 0.5, marginTop: unit * 0.3, opacity: pop(frame, 0.6 * fps, fps) }}>
+      {/* relative: Background absolute katmanda; static kalan satır opacity 1 olunca onun altında kayboluyordu (video 9). */}
+      <div
+        style={{
+          position: "relative",
+          color: "white",
+          fontSize: unit * 0.5,
+          marginTop: unit * 0.3,
+          opacity: pop(frame, 0.6 * fps, fps),
+        }}
+      >
         You listened to a whole story in English.
       </div>
       <div

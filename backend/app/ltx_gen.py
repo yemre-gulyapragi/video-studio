@@ -5,12 +5,15 @@ RAM'in tamamını kullanıyor, o yüzden üretimden önce ComfyUI kapatılır. M
 bütün hareketli çekimleri art arda üretilir (sidecar/ltx_runner.py); biten klip hemen kaydedilir.
 """
 
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
 
 from app import comfy_process, gpu, media, voice
 from app.db import ROOT_DIR
+
+log = logging.getLogger("videostudio.ltx")
 
 WAN2GP = Path(os.environ.get("VS_WAN2GP_DIR", ROOT_DIR / "engines" / "Wan2GP"))
 PYTHON = WAN2GP / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -28,6 +31,12 @@ CKPTS = (
     "ltx-2.3-22b-ic-lora-hdr-scene-emb.safetensors",
     "gemma-3-12b-it-qat-q4_0-unquantized",
 )
+GPU_RESTARTS = 2  # GPU hatasından sonra motor en fazla bu kadar yeniden açılır
+GPU_FAULTS = ("CUDA error", "CUDA out of memory", "cudaError", "illegal memory access")  # sidecar/ltx_runner.py ile aynı
+
+
+def gpu_fault(error: str) -> bool:
+    return any(marker in error for marker in GPU_FAULTS)
 
 
 def installed() -> bool:
@@ -55,12 +64,42 @@ def padded_voice(audio: Path, seconds: float, out: Path) -> Path:
 
 def run(items: list[dict], tmp_dir: Path, on_result: Callable[[dict], None],
         should_stop: Callable[[], bool] = lambda: False) -> None:
-    """items: id, image, audio (ya da None), prompt, seconds, seed, width, height, out. Sonuç: ok, error."""
+    """items: id, image, audio (ya da None), prompt, seconds, seed, width, height, out. Sonuç: ok, error.
+
+    GPU hatası (ör. CUDA illegal memory access) süreci bozar; motor yeniden açılır ve kalan kliplerden
+    devam edilir. Uzun gece işinde tek bir hata 40 klibi düşürmesin diye (28 Ekim, video 9)."""
     if not installed():
         raise voice.VoiceError("LTX-2.3 kurulu değil (engines\\Wan2GP). API / Motor Ayarları'ndan başka video modeli seç.")
     comfy_process.stop()  # LTX 16 GB RAM'in tamamını istiyor; ComfyUI modelleri RAM'de tutuyor
+    pending = list(items)
+    faults: dict = {}  # id -> son GPU hatası; yeniden denenecek
+
+    def collect(msg: dict) -> None:
+        if not msg.get("ok") and gpu_fault(msg.get("error", "")):
+            faults[msg["id"]] = msg
+            return
+        settled.add(msg["id"])
+        on_result(msg)
+
     with gpu.use("ltx"):
-        voice.run_batch(
-            "ltx", {"cli_args": CLI_ARGS, "model_type": MODEL_TYPE, "tmp_dir": str(tmp_dir), "items": items},
-            on_result, should_stop, runner=RUNNER, label="LTX motoru", python=PYTHON, cwd=WAN2GP,
-        )
+        for attempt in range(GPU_RESTARTS + 1):
+            settled: set = set()
+            try:
+                voice.run_batch(
+                    "ltx", {"cli_args": CLI_ARGS, "model_type": MODEL_TYPE, "tmp_dir": str(tmp_dir), "items": pending},
+                    collect, should_stop, runner=RUNNER, label="LTX motoru", python=PYTHON, cwd=WAN2GP,
+                )
+            except voice.VoiceStopped:
+                raise
+            except voice.VoiceError as exc:  # süreç çöktü: kalanlar yeniden denenir
+                if attempt == GPU_RESTARTS:
+                    raise
+                log.warning("LTX motoru çöktü, yeniden açılıyor: %s", exc)
+            pending = [item for item in pending if item["id"] not in settled]
+            if not pending:
+                return
+            if attempt < GPU_RESTARTS:
+                log.warning("LTX GPU hatası; motor yeniden açılıyor, kalan %d klip", len(pending))
+        last = list(faults.values())[-1]["error"] if faults else "LTX GPU hatası sürdü"
+        for item in pending:  # hiç denenemeyenlere de son GPU hatası yazılır
+            on_result(faults.get(item["id"]) or {"id": item["id"], "ok": False, "error": last})
