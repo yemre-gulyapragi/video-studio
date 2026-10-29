@@ -60,6 +60,9 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
     if not isinstance(shots, list) or not shots:
         raise ScenarioError('Senaryoda "shots" listesi yok ya da boş')
     names = {name.lower(): name for name in speakers if speakers[name]}
+    named = [name for name in speakers if speakers[name]]  # kanalın karakterleri: aile ve misafirler (Rose)
+    if options.NARRATOR_LABEL in speakers:  # anlatıcılı kanal (Etsy love story); senarist İngilizce de yazabilir
+        names[options.NARRATOR_LABEL.lower()] = names["narrator"] = options.NARRATOR_LABEL
     scenes: list[dict] = []
     problems: list[str] = []
     in_frame: set[str] = set()  # son çizilen görseldeki adı olan karakterler
@@ -82,10 +85,10 @@ def parse(text: str, speakers: dict[str, int | None]) -> dict:
         description = str(shot.get("description", "")).strip()
         image = "yeni" if i == 1 else IMAGE.get(str(shot.get("image", "")).strip().lower(), "yeni")
         # "same" önceki görseli yeniden kullanır; konuşan o görselde yoksa replik başkasının yüzünde oynardı.
-        if image == "onceki" and speaker_name in NAMED and speaker_name not in in_frame:
+        if image == "onceki" and speaker_name in named and speaker_name not in in_frame:
             image = "yeni"
         if image == "yeni":
-            in_frame = {c for c in NAMED if re.search(rf"\b{c}\b", description)} | {speaker_name}
+            in_frame = {c for c in named if re.search(rf"\b{re.escape(c)}\b", description, re.I)} | {speaker_name}
             if angle in ONE_FACE:
                 # Omuz üstü ve gözünden çekimde yalnız konuşanın yüzü görünür; arkadan çekimde kimsenin.
                 in_frame = {speaker_name} if angle != "back" else set()
@@ -211,9 +214,11 @@ def check(text: str, target_shots: int = 0) -> dict:
         if share < MIN_REPEAT_SHARE:
             problems.append(f"Only {share:.0%} of lines repeat a phrase; use more echoes like \"Too long! Too long!\".")
 
+    # Kontrol kanalı bilmez: aile ve senaryoda konuşan misafirler sayılır.
+    cast = (set(NAMED) | {str(s.get("speaker", "")).strip() for s in shots}) - {"", "none", "Narrator", "Anlatıcı"}
     for n, s in enumerate(shots, 1):
         desc = f'{s.get("description", "")} {s.get("speaker", "")}'
-        named = {c for c in NAMED if re.search(rf"\b{c}\b", desc)}
+        named = {c for c in cast if re.search(rf"\b{re.escape(c)}\b", desc)}
         if len(named) > 2:
             problems.append(f"Shot {n}: {len(named)} named characters in frame ({', '.join(sorted(named))}); max 2.")
 

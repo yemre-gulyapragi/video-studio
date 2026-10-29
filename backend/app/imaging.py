@@ -667,7 +667,11 @@ def next_job(session: Session) -> tuple[str, int] | None:
         .order_by(Video.updated_at)
     ).first()
     if need_prompts:
-        return "prompts", need_prompts.id
+        return "prompts", need_prompts.id  # istemleri Gemini yazar, ekran kartı gerekmez
+    # Bir video laptopta üretilirken diğerinin görselleri bekler: araya girince her geçişte FLUX ve LTX modelleri
+    # yeniden yükleniyordu (29 Ekim). Videolar sırayla ilerler.
+    if session.exec(select(Video).where(Video.status == "uretiliyor", Video.worker == "laptop")).first():
+        return None
     scene = session.exec(
         select(Scene)
         .join(Video, Video.id == Scene.video_id)

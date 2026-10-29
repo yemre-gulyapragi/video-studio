@@ -17,8 +17,10 @@ MAX_RETRIES = 2
 CHECK_SIDE = 768
 TIMEOUT = 90
 # Video 9 (29 Ekim): akşam mutfak sahneleri 26-47 parlaklıkta çizildi, video sonuna doğru neredeyse siyahtı;
-# aydınlık sahneler ~105. Gemini'ye sormadan kodda ölçülür, Gemini yoksa da yakalanır.
-DARK_LIMIT = 60
+# aydınlık sahneler ~105. Gemini'ye sormadan kodda ölçülür, Gemini yoksa da yakalanır. 60 fazla katıydı: Etsy'nin
+# renkli, karakterleri aydınlık gece sokağı (34) iki kez boşuna yeniden çizildi. Yalnız neredeyse siyah kare döner;
+# loş sahneyi görsel istemindeki BRIGHT_LIGHTING düzeltir.
+DARK_LIMIT = 30
 
 # "Hata var mı?" diye sorunca iki aynı köpeği kaçırdı (sahne 110); her karakteri tek tek saydırmak gerekiyor.
 SYSTEM = """You are a strict quality reviewer for frames of a 3D animated children's cartoon.

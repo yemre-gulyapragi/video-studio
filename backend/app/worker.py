@@ -699,7 +699,10 @@ def tick() -> bool:
         session.add(worker)
         session.commit()
         video_id = v.id if v else None
-        if video_id is None and not cloud_pending(session):
+        # Sıradaki video hikaye ya da görsel aşamasındaysa kuyruk bitmiş sayılmaz: görseller üretim bitene kadar
+        # bekler (imaging.next_job), o an kapanınca gece üretimi hiç başlamıyordu.
+        upcoming = session.exec(select(Video).where(Video.status == "hikaye_yaziliyor")).first() is not None
+        if video_id is None and not cloud_pending(session) and not upcoming and not imaging.drawing_pending(session):
             power.queue_finished(settings)
     if video_id is None:
         return False

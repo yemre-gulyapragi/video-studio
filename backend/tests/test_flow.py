@@ -1561,7 +1561,23 @@ def test_shutdown_when_queue_finishes(tmp_path: Path, fake_gemini, fake_power, p
     assert fake_power["commands"] == []  # bu oturumda iş yapılmadan kapanmaz
 
     vid = started_video(tmp_path, "Kapan")
+    # 29 Ekim: sıradaki videonun görselleri üretim bitene kadar bekliyor (imaging.next_job); o an kuyruk boş
+    # görünüp bilgisayar kapanıyordu, gece üretimi hiç başlamıyordu.
+    from sqlmodel import Session
+
+    from app.models import Video
+
+    with Session(engine) as session:
+        waiting = Video(workflow_id=session.get(Video, vid).workflow_id, status="gorsel_uretiliyor")
+        session.add(waiting)
+        session.commit()
+        waiting_id = waiting.id
     assert produce(vid)["status"] == "tamamlandi"
+    worker.tick()
+    assert fake_power["commands"] == []  # sıradaki video görsel aşamasında
+    with Session(engine) as session:
+        session.delete(session.get(Video, waiting_id))
+        session.commit()
     worker.tick()
     assert fake_power["commands"][0][:4] == ["shutdown", "/s", "/t", "60"]
     status = client.get("/api/power").json()
@@ -2146,6 +2162,42 @@ def test_side_and_back_views_are_drawn_from_front_photo_and_used_by_angle(monkey
     assert client.post(f"/api/characters/{no_front['id']}/candidates", json={"view": "back"}).status_code == 400
 
 
+def test_images_of_the_next_video_wait_while_another_video_is_produced():
+    # 29 Ekim: iki video kuyruktayken B'nin görselleri A'nın LTX klipleri arasına giriyor, her geçişte FLUX ve LTX
+    # modelleri yeniden yükleniyordu. Bir video üretilirken diğerinin görselleri bekler; aday fotoğraf beklemez.
+    from sqlmodel import Session, select
+
+    from app.models import CharacterCandidate, Scene, Video, Workflow
+
+    with Session(engine) as session:
+        wf = Workflow(name="sira")
+        session.add(wf)
+        session.commit()
+        producing = Video(workflow_id=wf.id, status="uretiliyor", worker="laptop")
+        drawing = Video(workflow_id=wf.id, status="gorsel_uretiliyor")
+        session.add_all([producing, drawing])
+        session.commit()
+        scene = Scene(video_id=drawing.id, order=1, image_prompt="p", image_status="bekliyor")
+        session.add(scene)
+        session.commit()
+        for old in session.exec(select(CharacterCandidate).where(CharacterCandidate.status == "bekliyor")):
+            session.delete(old)  # başka testlerden kalan adaylar
+        session.commit()
+        assert imaging.next_job(session) is None
+        cand = CharacterCandidate(character_id=1, style="3d", seed=1)
+        session.add(cand)
+        session.commit()
+        assert imaging.next_job(session) == ("candidate", cand.id)
+        session.delete(cand)
+        producing.status = "tamamlandi"
+        session.add(producing)
+        session.commit()
+        assert imaging.next_job(session) == ("scene", scene.id)
+        for row in (scene, drawing, producing, wf):
+            session.delete(row)
+        session.commit()
+
+
 def test_sleep_is_blocked_before_a_long_production_step(monkeypatch):
     # 27 Ekim 21:03: LTX klipleri tek adımda saatlerce sürdü, engel adımdan sonra açıldığı için laptop uyudu.
     import asyncio
@@ -2194,7 +2246,7 @@ def test_image_check_review_is_fail_open(monkeypatch, tmp_path: Path):
 def test_image_check_rejects_dark_frames_even_without_gemini(monkeypatch, tmp_path: Path):
     # Video 9 (29 Ekim): akşam mutfak sahneleri neredeyse siyah çizildi (ortalama parlaklık 26-47), video giderek karardı.
     monkeypatch.setattr(image_check.media, "shrink_image", lambda src, dst, side: dst.write_bytes(b"jpg"))
-    monkeypatch.setattr(image_check.media, "brightness", lambda path: 31.0)
+    monkeypatch.setattr(image_check.media, "brightness", lambda path: 12.0)
 
     def down(*args, **kwargs):
         raise gemini.GeminiError("kota bitti")
@@ -2205,7 +2257,7 @@ def test_image_check_rejects_dark_frames_even_without_gemini(monkeypatch, tmp_pa
     monkeypatch.setattr(gemini, "generate_json", lambda *a, **k: ({"figures": [], "defects": []}, "m"))
     ok, note = REAL_REVIEW("k", ["m"], PNG, [], "p")
     assert ok is False and "karanlık" in note
-    monkeypatch.setattr(image_check.media, "brightness", lambda path: 110.0)
+    monkeypatch.setattr(image_check.media, "brightness", lambda path: 34.0)  # koyu ama okunur gece sahnesi
     assert REAL_REVIEW("k", ["m"], PNG, [], "p") == (True, "")
     monkeypatch.setattr(image_check.media, "brightness", lambda path: None)  # ölçülemezse engel olmaz
     assert REAL_REVIEW("k", ["m"], PNG, [], "p") == (True, "")
@@ -2225,6 +2277,32 @@ def test_brightness_reads_mean_luma_of_an_image(tmp_path: Path):
     media.run(["-f", "lavfi", "-i", "color=c=0xE0E0E0:s=64x36", "-frames:v", "1", str(light)])
     assert media.brightness(dark) < 40 < 180 < media.brightness(light)
     assert media.brightness(tmp_path / "yok.png") is None
+
+
+def test_scenario_accepts_the_narrator_when_the_workflow_has_one():
+    # Etsy love story demosu (29 Ekim): anlatıcılı hazır senaryo "workflow'daki karakterler arasında yok" hatası verdi.
+    from app import options, scenario
+
+    shots = [{"speaker": "Narrator", "line": "They met in the rain.", "description": "Mia and Leo at a bus stop.", "image": "new"},
+             {"speaker": "Anlatıcı", "line": "Five years later.", "description": "A yellow umbrella.", "image": "new"},
+             {"speaker": "Mia", "line": "Hi!", "description": "Mia smiles.", "image": "new"}]
+    with_narrator = {"Mia": 1, options.NARRATOR_LABEL: None, options.NO_SPEAKER_LABEL: None}
+    scenes = scenario.parse(json.dumps({"shots": shots}), with_narrator)["scenes"]
+    assert [s["speaker"] for s in scenes] == [options.NARRATOR_LABEL, options.NARRATOR_LABEL, "Mia"]
+    with pytest.raises(scenario.ScenarioError):  # anlatıcısız kanalda anlatıcı yine hata
+        scenario.parse(json.dumps({"shots": shots}), {"Mia": 1, options.NO_SPEAKER_LABEL: None})
+
+
+def test_guest_characters_count_like_the_family_in_the_scenario():
+    # 29 Ekim: komşu Rose eklendi; karakter adları scenario.py'de ailenin adlarıyla sabitti.
+    from app import scenario
+
+    shots = [{"speaker": "Max", "line": "Hi!", "description": "Max at the door.", "image": "new"},
+             {"speaker": "Rose", "line": "Hello, dear!", "description": "", "image": "same"},
+             {"speaker": "Max", "line": "Wow!", "description": "Max, Ellie and Rose at the door.", "image": "new"}]
+    scenes = scenario.parse(json.dumps({"shots": shots}), {"Max": 1, "Ellie": 2, "Rose": 3})["scenes"]
+    assert scenes[1]["image"] == "yeni"  # Rose önceki görselde yok: başka yüzde konuşmasın
+    assert any("3 named characters" in p for p in scenario.check(json.dumps({"shots": shots}), 0)["problems"])
 
 
 def test_scenario_camera_angle_goes_to_the_front_of_the_image_prompt():
