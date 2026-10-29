@@ -1,4 +1,4 @@
-"""Kanal profil fotoğrafı (800x800) ve banner'ı (2560x1440) üretir (29 Ekim, kanal adı Puddle Street English).
+"""Kanal profil fotoğrafı (800x800) ve banner'ı (2560x1440) üretir (29 Ekim, kanal adı Muffin English).
 
 Görseller FLUX Kontext ile karakterlerin referans fotoğraflarından çizilir, banner'a Remotion "Banner" katmanı
 eklenir. ComfyUI'yi gerekirse kendisi açar; uygulama o an görsel çiziyorsa aynı kuyruğa girer. Ekran kartı klip
@@ -22,7 +22,7 @@ from app.db import engine  # noqa: E402
 from app.models import Workflow  # noqa: E402
 
 WORKFLOW_ID = 4
-TITLE = "Puddle Street English"
+TITLE = "Muffin English"
 TAGLINE = "Slow English Stories for A2 Learners"
 CHOICES = 3
 

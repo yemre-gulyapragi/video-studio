@@ -103,7 +103,7 @@ export const RemotionRoot = () => {
         height={1440}
         defaultProps={{
           image: "",
-          title: "Puddle Street English",
+          title: "Muffin English",
           tagline: "Slow English Stories for A2 Learners",
           color: "#7B1FE8",
         }}

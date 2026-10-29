@@ -1,5 +1,5 @@
 {
- "kanal": "Puddle Street English (A2)",
+ "kanal": "Muffin English (A2)",
  "workflow_id": 4,
  "kaynak": "Masaüstü/Puddlebys Yayın Takvimi.html",
  "videolar": [
@@ -63,7 +63,7 @@
    "paket_gunu": "2026-10-28",
    "tur": "uzun",
    "sure": "10 dk",
-   "baslik": "Who Lives in the Dark House? 🏠 Halloween Slow English Story (A2) | Puddle Street English",
+   "baslik": "Who Lives in the Dark House? 🏠 Halloween Slow English Story (A2) | Muffin English",
    "tarz": "1 · Sorun + ders (Cumartesi; paket önceden yazıldı)",
    "playlist": "Halloween Stories",
    "konu": "Cadılar Bayramı akşamı trick or treat: çocuklar karanlık bir evden korkuyor; içeride nazik yaşlı bir komşu çıkıyor ve yeni bir dostluk başlıyor. Kelime teması: komşular ve kibar ifadeler.",
@@ -799,7 +799,7 @@
  ],
  "kurallar": {
   "paket_gunu": "yayından 3 gün önce (1 gün yedek)",
-  "ekran_karti": "10:00-18:00 Etsy ve kısa işler; 18:00 sonrası Puddle Street uzun bölüm",
+  "ekran_karti": "10:00-18:00 Etsy ve kısa işler; 18:00 sonrası Muffin English uzun bölüm",
   "shorts": "senaryonun shorts alanından scripts/short_kes.py --video ID --yayin TARIH",
   "short_saatleri": "Short 1 yayın günü 23:00, Short 2-3 ertesi gün 15:00 ve 23:00"
  }
