@@ -664,7 +664,7 @@ def next_job(session: Session) -> tuple[str, int] | None:
         select(Video)
         .join(Scene, Scene.video_id == Video.id)
         .where(Video.status == "gorsel_uretiliyor", Scene.image_prompt == "", Scene.image_from == 0)
-        .order_by(Video.updated_at)
+        .order_by(Video.id)
     ).first()
     if need_prompts:
         return "prompts", need_prompts.id  # istemleri Gemini yazar, ekran kartı gerekmez
@@ -676,7 +676,7 @@ def next_job(session: Session) -> tuple[str, int] | None:
         select(Scene)
         .join(Video, Video.id == Scene.video_id)
         .where(Scene.image_status == "bekliyor", Scene.image_from == 0, Video.status.in_(ACTIVE_VIDEO_STATUSES))
-        .order_by(Video.updated_at, Scene.order)
+        .order_by(Video.id, Scene.order)  # önce açılan video önce biter; updated_at her yeniden çizimde değişir
     ).first()
     if scene:
         return "scene", scene.id

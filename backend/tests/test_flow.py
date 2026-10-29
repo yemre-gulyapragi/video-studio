@@ -2198,6 +2198,35 @@ def test_images_of_the_next_video_wait_while_another_video_is_produced():
         session.commit()
 
 
+def test_images_follow_video_order_not_last_update():
+    # 29 Ekim: Etsy videosunun iki görseli yeniden çizilmek üzere geri alınınca updated_at yenilendi, sonraki
+    # Puddlebys videosu öne geçti ve Etsy bitmeden onun görselleri çizildi. Önce açılan video önce biter.
+    from datetime import timedelta
+
+    from sqlmodel import Session
+
+    from app.models import Scene, Video, Workflow, now
+
+    with Session(engine) as session:
+        wf = Workflow(name="sira2")
+        session.add(wf)
+        session.commit()
+        first = Video(workflow_id=wf.id, status="gorsel_uretiliyor")
+        second = Video(workflow_id=wf.id, status="gorsel_uretiliyor")
+        session.add_all([first, second])
+        session.commit()
+        first.updated_at = now() + timedelta(hours=1)  # ilk video sonradan güncellendi
+        session.add(first)
+        a = Scene(video_id=first.id, order=1, image_prompt="p", image_status="bekliyor")
+        b = Scene(video_id=second.id, order=1, image_prompt="p", image_status="bekliyor")
+        session.add_all([a, b])
+        session.commit()
+        assert imaging.next_job(session) == ("scene", a.id)
+        for row in (a, b, first, second, wf):
+            session.delete(row)
+        session.commit()
+
+
 def test_sleep_is_blocked_before_a_long_production_step(monkeypatch):
     # 27 Ekim 21:03: LTX klipleri tek adımda saatlerce sürdü, engel adımdan sonra açıldığı için laptop uyudu.
     import asyncio
