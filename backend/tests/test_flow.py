@@ -474,7 +474,8 @@ def test_full_flow(tmp_path: Path, monkeypatch, fake_gemini, fake_comfy, fake_vo
     assert final.clips[0].name == "sahne_01_dudak.mp4" and final.clips[1].name == "sahne_02.mp4"
 
     out = Path(v["output_path"])
-    assert out.parent.name == "cocuk-masallari" and out.name.endswith("_paylasmayi-ogrenen-ayi")
+    # Videolar ara klasör olmadan doğrudan workflow klasörüne düşer (1 Kasım).
+    assert out.parent == tmp_path and out.name.endswith("_paylasmayi-ogrenen-ayi")
     for name in ("final.mp4", "kapak.jpg", "senaryo.txt", "baslik_aciklama.txt", "altyazi.srt",
                  "sahneler/sahne_01.png", "sahneler/sahne_01.mp4", "ses/replik_01.wav"):
         assert (out / name).is_file(), name

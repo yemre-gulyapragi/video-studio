@@ -468,7 +468,7 @@ def drop_staging(job_id: str) -> None:
 
 
 def output_folder(wf: Workflow, video: Video) -> Path:
-    base = Path(wf.output_dir) / slug(wf.name) / f"{datetime.now():%Y-%m-%d}_{slug(video.topic)}"
+    base = Path(wf.output_dir) / f"{datetime.now():%Y-%m-%d}_{slug(video.topic)}"
     folder, n = base, 2
     while folder.exists() and Path(video.output_path or "") != folder:
         folder, n = base.with_name(f"{base.name}-{n}"), n + 1

@@ -677,7 +677,7 @@ class Job:
 
     def deliver(self, v: Video, wf: Workflow, scenes: list[Scene], work: Path, srt_text: str) -> Path:
         """Çıktı klasörü: final.mp4, kapak, senaryo, başlık/açıklama, altyazı, sahneler ve sesler."""
-        base = Path(wf.output_dir) / slug(wf.name) / f"{datetime.now():%Y-%m-%d}_{slug(v.topic)}"
+        base = Path(wf.output_dir) / f"{datetime.now():%Y-%m-%d}_{slug(v.topic)}"
         folder, n = base, 2
         while folder.exists() and Path(v.output_path or "") != folder:
             folder, n = base.with_name(f"{base.name}-{n}"), n + 1
@@ -760,7 +760,10 @@ def tick() -> bool:
         video_id = v.id if v else None
         # Sıradaki video hikaye ya da görsel aşamasındaysa kuyruk bitmiş sayılmaz: görseller üretim bitene kadar
         # bekler (imaging.next_job), o an kapanınca gece üretimi hiç başlamıyordu.
-        upcoming = session.exec(select(Video).where(Video.status == "hikaye_yaziliyor")).first() is not None
+        # Duraklatılan video da bitmiş sayılmaz: "duraklat"a basınca bilgisayar kapanıyordu (1 Kasım, video 14).
+        upcoming = session.exec(
+            select(Video).where(Video.status.in_(("hikaye_yaziliyor", "duraklatildi")))
+        ).first() is not None
         if video_id is None and not cloud_pending(session) and not upcoming and not imaging.drawing_pending(session):
             power.queue_finished(settings)
     if video_id is None:

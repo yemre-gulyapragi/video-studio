@@ -1,6 +1,6 @@
 """Hazır senaryo içe aktarma: ayrı bir senaristin (Claude) yazdığı JSON, Gemini'ye gitmeden sahnelere dönüşür.
 
-Biçim Masaüstü\\senarist_paketi\\SENARIST_BILGI.md'de: title, summary, teaser, vocabulary, youtube ve
+Biçim Masaüstü\\Muffin English YouTube\\senarist_paketi\\SENARIST_BILGI.md'de: title, summary, teaser, vocabulary, youtube ve
 shots (setting, speaker, line, description, motion, emotion, image new|same, shot wide|medium|close,
 isteğe bağlı angle: options.ANGLES'taki kamera açısı, isteğe bağlı sfx: app/sfx.py NAMES'teki ses efekti adı).
 """
