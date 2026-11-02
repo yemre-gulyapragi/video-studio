@@ -10,6 +10,7 @@ istek.json: {"video_id": 9, "klasor": "...", "shorts": [{"cekim": [6, 14], "basl
 """
 
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -17,6 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+DATA = Path(os.environ.get("VS_DATA_DIR", ROOT / "data"))
 FFMPEG = str(ROOT / "engines" / "ffmpeg" / "bin" / "ffmpeg.exe") if (ROOT / "engines" / "ffmpeg").exists() else "ffmpeg"
 LEAD, TAIL = 0.25, 0.5  # app/media.py: replikten önce/sonra sahne payı
 W, H, FG_H = 1080, 1920, 608
@@ -155,13 +157,36 @@ def scenario_json(text: str) -> dict:
     return merged
 
 
+def publish_date(story: str, calendars: list[Path]) -> str:
+    """Takvimde bu bölümün yayın tarihi: önce birebir YouTube başlığı, yoksa başlıkla en çok ortak kelimesi
+    olan uzun video (en az 3 anlamlı kelime). Bulunamazsa boş."""
+    data = scenario_json(story or "{}")
+    title = (data.get("youtube") or {}).get("title") or data.get("title") or ""
+    common = {"slow", "english", "story", "a2", "muffin", "easy", "listening", "the", "then", "this", "a", "and"}
+    mine = set(words(title)) - common
+    best, score = "", 2
+    for cal in calendars:
+        for item in json.loads(cal.read_text(encoding="utf-8")).get("videolar", []):
+            if item.get("baslik") == title:
+                return item["tarih"]
+            if item.get("tur") != "uzun":
+                continue
+            n = len(mine & (set(words(item.get("baslik", ""))) - common))
+            if n > score:
+                best, score = item["tarih"], n
+    return best
+
+
 def auto_spec(db, vid: int, yayin: str) -> dict:
     from datetime import date, timedelta
 
-    day = date.fromisoformat(yayin)
     story, output, level = db.execute(
         "select v.manual_story, v.output_path, w.english_level from video v join workflow w on w.id = v.workflow_id "
         "where v.id = ?", (vid,)).fetchone()
+    yayin = yayin or publish_date(story, sorted((ROOT / "takvimler").glob("*.json")))
+    if not yayin:
+        raise SystemExit(f"Video {vid} takvimde bulunamadı; --yayin TARIH ile çalıştır.")
+    day = date.fromisoformat(yayin)
     shorts = scenario_json(story or "{}").get("shorts") or []
     if len(shorts) < 3:
         raise SystemExit(f"Video {vid} senaryosunda 3 short yok (\"shorts\" alanı). Elle istek dosyasıyla çalıştır.")
@@ -170,7 +195,7 @@ def auto_spec(db, vid: int, yayin: str) -> dict:
         for item in json.loads(cal.read_text(encoding="utf-8")).get("videolar", []):
             if item.get("tarih") == yayin:
                 long_title = item.get("baslik", "")
-    folder = Path(output).parent if output else ROOT / "data" / "shorts"
+    folder = Path(output).parent if output else DATA / "shorts"
     out = []
     for sh, (plus, hour) in zip(shorts[:3], SAATLER):
         out.append({"cekim": sh["shots"], "baslik": sh["title"], "not": sh.get("note", ""),
@@ -180,13 +205,13 @@ def auto_spec(db, vid: int, yayin: str) -> dict:
 
 
 def main(args: list[str]) -> None:
-    db = sqlite3.connect(ROOT / "data" / "videostudio.db")
+    db = sqlite3.connect(DATA / "videostudio.db")
     if args and args[0] == "--video":
-        spec = auto_spec(db, int(args[1]), args[args.index("--yayin") + 1])
+        spec = auto_spec(db, int(args[1]), args[args.index("--yayin") + 1] if "--yayin" in args else "")
     else:
         spec = json.loads(Path(args[0]).read_text(encoding="utf-8"))
     vid = spec["video_id"]
-    video_dir = ROOT / "data" / "uploads" / "videos" / str(vid) / "final"
+    video_dir = DATA / "uploads" / "videos" / str(vid) / "final"
     lines = [r[0] or "" for r in db.execute('select line from scene where video_id=? order by "order"', (vid,))]
     events = subtitle_events(video_dir / "altyazi.ass")
     first, last = scene_times(lines, events)

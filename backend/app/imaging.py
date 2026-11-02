@@ -46,8 +46,33 @@ BRIGHT_LIGHTING = (
 )
 LIVELY_BACKGROUND = (
     "Lively background full of small details; where the place would naturally have them, small distant background "
-    "people or animals go about their day, generic strangers who look nothing like the main characters."
+    "people or animals go about their day, generic strangers who look nothing like the main characters. "
+    "Background people stay small and far away, never in the foreground and never larger than the main characters."
 )
+# Video 13-14 (2 Kasım): "where the place would naturally have them" FLUX'ta işlemedi; yatak odası ve banyoda
+# bile yabancılar çizildi. Ev içi mekânlarda arka plan insansız istenir.
+EMPTY_BACKGROUND = (
+    "Lively background full of small props and details, but no other people at all: only the named characters "
+    "are in this private room, no strangers, no extra children or adults in the background."
+)
+PRIVATE_PLACES = (
+    "bedroom", "bathroom", "kitchen", "living room", "hallway", "dining room", "nursery", "attic", "basement",
+    "garage", "home", "house", "porch", "inside", "indoors", "car", "tent", "closet",
+    "yatak odası", "banyo", "mutfak", "salon", "oturma odası", "koridor", "ev", "araba", "çadır",
+)
+
+
+def background_line(setting: str) -> str:
+    """Ev içi/özel mekânda kalabalık yok; okul, sokak, market gibi diğer yerlerde arka plan hayatı var."""
+    first = setting.lower().split(",")[0]  # mekânın adı ilk parçada: "Rose's cozy kitchen, sunny morning, ..."
+
+    def has(words: tuple[str, ...]) -> bool:
+        return any(re.search(r"\b" + re.escape(w) + r"\b", first) for w in words)
+
+    # "old house at the end of the street": sokak geçse de mekân ev.
+    if has(PRIVATE_PLACES):
+        return EMPTY_BACKGROUND
+    return LIVELY_BACKGROUND
 NEGATIVE = (
     "lowres, blurry, jpeg artifacts, deformed, disfigured, bad anatomy, extra limbs, extra fingers, "
     "mutated hands, text, watermark, logo, signature, frame, nsfw"
@@ -149,7 +174,8 @@ def camera_sentence(angle: str, ids: list[int], speaker_id: int | None) -> str:
 def flux_prompt(style: str, action: str, setting: str, tags: list[str], camera: str = "") -> str:
     """FLUX Kontext doğal dil ister. Karakterler referans görsellerle aynı sırada (soldan sağa) anılır.
     Kamera açısı en başta: sonda kalınca model karakteri referanstaki gibi önden çiziyordu."""
-    parts = [f"{style}, cinematic composition, rich detailed background.", PALETTE, BRIGHT_LIGHTING, LIVELY_BACKGROUND]
+    parts = [f"{style}, cinematic composition, rich detailed background.", PALETTE, BRIGHT_LIGHTING,
+             background_line(setting)]
     if camera:
         parts.append(camera)
     if setting:

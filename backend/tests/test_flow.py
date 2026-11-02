@@ -1737,7 +1737,7 @@ def test_flux_workflow_chains_one_reference_per_character():
     assert "reference image 2" in text and json.loads(regions) == [{"character_id": 1}, {"character_id": 2}]
     # Köpek iki kez çiziliyordu: kaç karakter olduğu ve kopya olmadığı açıkça söylenir.
     assert "exactly 2 main characters" in text and "only once" in text
-    assert "Bright, colorful" in text and "background people" in text
+    assert "Bright, colorful" in text and "no other people" in text  # mutfak: 2 Kasım, ev içinde yabancı yok
     one, _ = imaging.scene_prompt("3d", "it runs", "room", [(1, "a puppy")], "flux")
     assert "exactly 1 main character" in one
 
@@ -2647,3 +2647,97 @@ def test_thumbnails_are_drawn_for_each_idea_with_speaker_first(tmp_path: Path, m
     assert jobs[0][0] == [4, 3] and "tag4 (reference image 1)" in jobs[0][1] and "Moment: Ellie screams" in jobs[0][1]
     assert stills[0]["text"] == "A monster?!" and stills[0]["episode"] == 3 and stills[0]["channel"] == "Puddle Street English"
     assert stills[1]["text"] == "I'm a pro!"
+
+
+def test_voice_expressiveness_reads_english_emotions():
+    # 2 Kasım: İngilizce kanalın duyguları (excited, sleepy...) Türkçe listeye uymuyordu; her replik düz 0.5'teydi.
+    from app.worker import expressiveness
+
+    assert expressiveness("overjoyed", 0.5) == (0.75, 0.4)
+    assert expressiveness("Panicked", 0.5) == (0.75, 0.4)
+    assert expressiveness("sleepy", 0.5) == (0.35, 0.5)
+    assert expressiveness("playful", 0.5) == (0.6, 0.45)
+    assert expressiveness("heyecanlı", 0.5) == (0.75, 0.4)
+    assert expressiveness("", 0.5) == (0.5, 0.5)
+
+
+def test_private_rooms_get_no_background_strangers():
+    # 2 Kasım: yatak odası, banyo ve evin önünde bile yabancılar çiziliyordu.
+    from app.imaging import EMPTY_BACKGROUND, LIVELY_BACKGROUND, background_line, flux_prompt
+
+    assert background_line("Ellie's bedroom, early morning, purple walls") == EMPTY_BACKGROUND
+    assert background_line("old two-story house at the end of the street, Halloween evening") == EMPTY_BACKGROUND
+    assert background_line("friendly neighborhood street, Halloween evening, jack-o'-lanterns") == LIVELY_BACKGROUND
+    assert background_line("elementary school gate, morning, green iron gate") == LIVELY_BACKGROUND
+    assert background_line("evening market square, lanterns") == LIVELY_BACKGROUND
+    assert "no other people" in flux_prompt("3D", "Ellie yawns", "Puddleby family bathroom, morning", ["Ellie"])
+
+
+def test_resume_redraws_missing_images_before_production(tmp_path: Path, fake_gemini):
+    # 2 Kasım: ev içi kalabalık görselleri silinen video "Devam et" ile önce görsellerini çizer.
+    from sqlmodel import Session, select
+
+    from app.models import Scene
+
+    character = make_character("Ece")
+    wf = complete_workflow(character["id"], str(tmp_path))
+    vid = ready_video(wf["id"], "Sabah")
+    client.post(f"/api/videos/{vid}/start")
+    client.post(f"/api/videos/{vid}/pause")
+    with Session(engine) as session:
+        scene = session.exec(select(Scene).where(Scene.video_id == vid)).first()
+        scene.image_status = "yok"
+        session.add(scene)
+        session.commit()
+        sid = scene.id
+    v = client.post(f"/api/videos/{vid}/resume").json()
+    assert v["status"] == "gorsel_uretiliyor"
+    assert next(s for s in v["scenes"] if s["id"] == sid)["image_status"] == "bekliyor"
+
+
+def test_finished_learning_video_starts_short_cutting(monkeypatch):
+    # 2 Kasım: video bitince 3 Short kendiliğinden kesilir; senaryosunda 3 short yoksa başlamaz.
+    from types import SimpleNamespace
+
+    from app import worker
+
+    started = []
+    monkeypatch.setattr(worker.subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
+    wf = SimpleNamespace(content_type="ingilizce")
+    story = json.dumps({"shots": [], "shorts": [{"shots": [1, 9]}, {"shots": [20, 30]}, {"shots": [40, 50]}]})
+    assert worker.start_shorts(SimpleNamespace(id=7, story_mode="senaryo", manual_story=story), wf)
+    assert started[0][-2:] == ["--video", "7"]
+    two = json.dumps({"shots": [], "shorts": [{"shots": [1, 9]}, {"shots": [20, 30]}]})
+    assert not worker.start_shorts(SimpleNamespace(id=8, story_mode="senaryo", manual_story=two), wf)
+    assert not worker.start_shorts(SimpleNamespace(id=9, story_mode="ai", manual_story=story), wf)
+    assert len(started) == 1
+
+
+def test_short_script_finds_publish_date_from_calendar(tmp_path: Path):
+    spec = importlib.util.spec_from_file_location("short_kes", Path(__file__).parents[2] / "scripts" / "short_kes.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    cal = tmp_path / "t.json"
+    cal.write_text(json.dumps({"videolar": [
+        {"tarih": "2026-11-03", "tur": "uzun", "baslik": "Ellie Won't Get Up! ⏰ Crazy Morning Slow English Story (A2)"},
+        {"tarih": "2026-11-07", "tur": "uzun", "baslik": "What Can Max Buy With $10? 🛒 Supermarket Story"}]}), encoding="utf-8")
+    story = json.dumps({"youtube": {"title": "What Can Max Buy With $10? 🛒 Supermarket Story"}})
+    assert mod.publish_date(story, [cal]) == "2026-11-07"
+    near = json.dumps({"youtube": {"title": "Ellie Won't Get Up! Crazy Morning (A2) | Muffin English"}})
+    assert mod.publish_date(near, [cal]) == "2026-11-03"
+    assert mod.publish_date(json.dumps({"title": "Totally different"}), [cal]) == ""
+
+
+def test_music_stops_at_new_place_and_story_beats():
+    # 2 Kasım: DG'deki gibi müzik mini hikaye başında ve sürpriz/komik anda kısa susar.
+    stops = media.music_stops(["ev", "ev", "market", "market", "market"], [0, 2, 4, 6, 8], [4])
+    assert stops == [(3.4, 4.9), (7.9, 9.6)]
+    # Yakın aralıklar birleşir; ilk sahne mekân değişimi sayılmaz.
+    assert media.music_stops(["a", "b", "b"], [0, 2, 3], [2]) == [(1.4, 4.6)]
+    job = media.Final(clips=[], starts=[0], total=10, voice=Path("v.wav"), music=Path("m.wav"), music_volume=0.3,
+                      ass=None, out=Path("o.mp4"), music_stops=stops)
+    graph = ";".join(media._audio_graph(job, 0))
+    assert "volume='clip(max((3.400-t)/0.3,(t-4.900)/0.3),0,1)*" in graph and ":eval=frame" in graph
+    plain = media.Final(clips=[], starts=[0], total=10, voice=Path("v.wav"), music=Path("m.wav"), music_volume=0.3,
+                        ass=None, out=Path("o.mp4"))
+    assert "eval=frame" not in ";".join(media._audio_graph(plain, 0))

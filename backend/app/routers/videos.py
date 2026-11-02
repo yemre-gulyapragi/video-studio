@@ -533,6 +533,19 @@ def resume_video(video_id: int, session: Session = Depends(get_session)):
     if v.status not in ("duraklatildi", "hata", "yarim_kaldi"):
         raise HTTPException(409, "Video duraklatılmış değil")
     v.error = ""
+    missing = session.exec(
+        select(Scene).where(Scene.video_id == v.id, Scene.image_status.in_(("yok", "hata")))
+    ).all()
+    if missing and v.worker != "runpod":
+        # Görselleri silinip yeniden çizilecek video (scripts/ev_ici_yenile.py): önce görseller, sonra
+        # otomatik onayla üretim. Doğrudan kuyruğa girse görselsiz çekimlerle üretime başlardı.
+        for s in missing:
+            s.image_status, s.image_error = "bekliyor", ""
+            session.add(s)
+        touch(v, "gorsel_uretiliyor")
+        session.add(v)
+        session.commit()
+        return serialize(session, v, with_scenes=True)
     if v.worker == "runpod":
         v.cloud_job_id = ""
         v.progress, v.stage = 0.0, ""

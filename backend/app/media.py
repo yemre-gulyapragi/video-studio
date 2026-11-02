@@ -403,6 +403,8 @@ class Final:
     out: Path
     # cuts[i]: i. klibe düz kesmeyle geçilir (aynı mekânda çekim değişimi). Yoksa yumuşak geçiş.
     cuts: list[bool] = field(default_factory=list)
+    # Müziğin sustuğu aralıklar (sn): mekân değişimi ve sürpriz/komik an (music_stops).
+    music_stops: list[tuple[float, float]] = field(default_factory=list)
 
 
 CHUNK_CLIPS = 30  # bundan fazla klip görüntüsü parça parça birleştirilir (tek FFmpeg grafiği kaldırmaz)
@@ -426,6 +428,29 @@ def _xfade_chain(job: Final, first: int, last: int) -> tuple[list[str], str]:
     return graph, prev
 
 
+STOP_FADE = 0.3
+
+
+def music_stops(settings: list[str], starts: list[float], accents: list[int]) -> list[tuple[float, float]]:
+    """2 Kasım (DG karşılaştırması): müzik yeni mekâna geçerken (mini hikaye başı) ve sürpriz/komik anlarda
+    kısa susar, sonra geri gelir. accents: 0'dan başlayan sahne sırası. Çakışan aralıklar birleştirilir."""
+    raw = [(starts[i] - 0.6, starts[i] + 0.9) for i in range(1, len(starts)) if settings[i] != settings[i - 1]]
+    raw += [(starts[i] - 0.1, starts[i] + 1.6) for i in accents if 0 <= i < len(starts)]
+    merged: list[tuple[float, float]] = []
+    for a, b in sorted((max(a, 0.0), b) for a, b in raw):
+        if merged and a <= merged[-1][1] + STOP_FADE:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _stop_gain(stops: list[tuple[float, float]]) -> str:
+    """FFmpeg volume ifadesi: aralık içinde 0, kenarlarda STOP_FADE saniyelik yumuşak iniş/çıkış, dışında 1."""
+    terms = [f"clip(max(({a:.3f}-t)/{STOP_FADE},(t-{b:.3f})/{STOP_FADE}),0,1)" for a, b in stops]
+    return "*".join(terms)
+
+
 def _audio_graph(job: Final, voice_index: int) -> list[str]:
     stereo = "aformat=sample_rates=48000:channel_layouts=stereo"
     master = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
@@ -435,7 +460,8 @@ def _audio_graph(job: Final, voice_index: int) -> list[str]:
     return [
         f"[{voice_index}:a]{stereo},asplit=2[voice][key]",
         f"[{voice_index + 1}:a]{stereo},atrim=0:{job.total:.3f},asetpts=N/SR/TB,volume={job.music_volume:.3f},"
-        f"afade=t=in:d=1,afade=t=out:st={fade_out:.3f}:d=2[bed]",
+        + (f"volume='{_stop_gain(job.music_stops)}':eval=frame," if job.music_stops else "")
+        + f"afade=t=in:d=1,afade=t=out:st={fade_out:.3f}:d=2[bed]",
         "[bed][key]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=400[duck]",
         f"[voice][duck]amix=inputs=2:normalize=0:duration=first,{master}[aout]",
     ]

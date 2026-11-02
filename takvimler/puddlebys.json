@@ -166,7 +166,7 @@
   },
   {
    "tarih": "2026-11-05",
-   "paket_gunu": "2026-11-02",
+   "paket_gunu": "2026-10-31",
    "tur": "derleme",
    "sure": "30 dk",
    "baslik": "3 Funny Puddleby Family Stories | 30 Minutes Easy English Listening (A2)",
@@ -209,10 +209,10 @@
   },
   {
    "tarih": "2026-11-07",
-   "paket_gunu": "2026-11-04",
+   "paket_gunu": "2026-11-02",
    "tur": "uzun",
    "sure": "10 dk",
-   "baslik": "Max Spends All His Money… Then Mom Starts a SUPERMARKET Challenge! 😳 | Easy English Listening (A2)",
+   "baslik": "What Can Max Buy With $10? 🛒 Supermarket Slow English Story (A2) | Muffin English",
    "tarz": "1 · Sorun + ders (Cuma)",
    "playlist": "Everyday English",
    "konu": "Max'e alışveriş listesi ve 10 dolar veriliyor; listede olmayan şeyler alıyor, kasada para yetmiyor. Emma alışverişi bir göreve çeviriyor. Kelime teması: alışveriş ve para (price, cost, change, cashier, list, cart, how much, cheap, expensive).",
@@ -264,7 +264,7 @@
   },
   {
    "tarih": "2026-11-09",
-   "paket_gunu": "2026-11-06",
+   "paket_gunu": "2026-11-04",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Muffin Won't Eat… Then the Vet Finds THIS! 😳 | Easy English Listening (A2)",
@@ -319,7 +319,7 @@
   },
   {
    "tarih": "2026-11-11",
-   "paket_gunu": "2026-11-08",
+   "paket_gunu": "2026-11-06",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Dad Cooks Dinner for the First Time… Then THIS Happens! 😳 | Easy English Listening (A2)",
@@ -374,7 +374,7 @@
   },
   {
    "tarih": "2026-11-13",
-   "paket_gunu": "2026-11-10",
+   "paket_gunu": "2026-11-08",
    "tur": "derleme",
    "sure": "30 dk",
    "baslik": "Puddleby Family Everyday Stories | 30 Minutes Easy English Listening (A2)",
@@ -417,7 +417,7 @@
   },
   {
    "tarih": "2026-11-15",
-   "paket_gunu": "2026-11-12",
+   "paket_gunu": "2026-11-10",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Dad Fixes Ellie's Bike… Then THIS Happens! 😳 | Easy English Listening (A2)",
@@ -472,7 +472,7 @@
   },
   {
    "tarih": "2026-11-17",
-   "paket_gunu": "2026-11-14",
+   "paket_gunu": "2026-11-12",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Max Won't Go to Bed… Then Mom Does THIS! 😳 | Easy English Listening (A2)",
@@ -527,7 +527,7 @@
   },
   {
    "tarih": "2026-11-19",
-   "paket_gunu": "2026-11-16",
+   "paket_gunu": "2026-11-14",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Ellie Sees Snow for the First Time… Then Dad Builds THIS! 😳 | Easy English Listening (A2)",
@@ -582,7 +582,7 @@
   },
   {
    "tarih": "2026-11-21",
-   "paket_gunu": "2026-11-18",
+   "paket_gunu": "2026-11-16",
    "tur": "derleme",
    "sure": "60 dk",
    "baslik": "1 Hour of Puddleby Family Stories | Easy English Listening (A2)",
@@ -633,7 +633,7 @@
   },
   {
    "tarih": "2026-11-23",
-   "paket_gunu": "2026-11-20",
+   "paket_gunu": "2026-11-18",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Max Forgets to Say Thank You… Then Mom Has a CLEVER Plan! 😳 | Easy English Listening (A2)",
@@ -688,7 +688,7 @@
   },
   {
    "tarih": "2026-11-25",
-   "paket_gunu": "2026-11-22",
+   "paket_gunu": "2026-11-20",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Dad Breaks the Thanksgiving Oven… Then the Family Does THIS! 😳 | Easy English Listening (A2)",
@@ -743,7 +743,7 @@
   },
   {
    "tarih": "2026-11-27",
-   "paket_gunu": "2026-11-24",
+   "paket_gunu": "2026-11-22",
    "tur": "uzun",
    "sure": "10 dk",
    "baslik": "Max and Ellie Race to Set the Table… Then Dad Does THIS! 😳 | Easy English Listening (A2)",
@@ -798,7 +798,7 @@
   }
  ],
  "kurallar": {
-  "paket_gunu": "yayından 3 gün önce (1 gün yedek)",
+  "paket_gunu": "yayından en geç 5 gün önce (aradaki günler yedek; Üretim Düzeni.txt)",
   "ekran_karti": "10:00-18:00 Etsy ve kısa işler; 18:00 sonrası Muffin English uzun bölüm",
   "shorts": "senaryonun shorts alanından scripts/short_kes.py --video ID --yayin TARIH",
   "short_saatleri": "Short 1 yayın günü 23:00, Short 2-3 ertesi gün 15:00 ve 23:00"

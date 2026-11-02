@@ -9,3 +9,4 @@ frontend/out/
 desktop/dist/
 *.log
 .env*
+*.mp4

@@ -16,6 +16,8 @@ import json
 import logging
 import re
 import shutil
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -23,7 +25,7 @@ from sqlmodel import Session, select
 
 from app import (cards, comfy, comfy_process, gpu, imaging, lips, ltx_gen, media, options, power, scenario, sfx, story,
                  subtitles, thumbs, video_gen, voice)
-from app.db import UPLOAD_DIR, engine
+from app.db import DATA_DIR, ROOT_DIR, UPLOAD_DIR, engine
 from app.models import Character, CharacterImage, Scene, Video, Worker, Workflow, now
 from app.routers.settings import read_all
 
@@ -32,9 +34,50 @@ TICK_SECONDS = 1.5
 STAGE_WEIGHTS = {"ses": 0.15, "altyazi": 0.05, "klip": 0.55, "dudak": 0.15, "birlestirme": 0.1}
 # LTX-Video lisansı içeriğin yapay zeka ile üretildiğinin belirtilmesini istiyor.
 AI_NOTICE = {"tr": "Bu video yapay zeka ile üretilmiştir.", "en": "This video was made with AI."}
-STRONG = ("heyecan", "korku", "öfke", "kızgın", "şaşkın", "coşku", "panik", "sevinç", "neşe", "çığlık")
-CALM = ("sakin", "hüzün", "üzgün", "huzur", "yorgun", "düşünceli", "fısıl", "uykulu")
+# Senaryo duyguları Türkçe ya da İngilizce yazılır; ikisi de kök olarak aranır (excit -> excited, exciting).
+STRONG = ("heyecan", "korku", "öfke", "kızgın", "şaşkın", "coşku", "panik", "sevinç", "neşe", "çığlık",
+          "excit", "overjoy", "shock", "panic", "scare", "afraid", "terrif", "angry", "furious", "amaz",
+          "surpris", "urgent", "thrill", "yell", "scream", "laugh", "giggl", "disgust", "frustrat")
+LIVELY = ("mutlu", "meraklı", "gurur", "şakacı", "happy", "playful", "proud", "amused", "curious", "cheer",
+          "confiden", "brave", "hopeful", "eager", "silly", "mischiev", "worried", "nervous", "confused",
+          "embarrass", "stress", "upset", "sulk")
+CALM = ("sakin", "hüzün", "üzgün", "huzur", "yorgun", "düşünceli", "fısıl", "uykulu",
+        "calm", "sad", "tired", "sleepy", "whisper", "thoughtful", "gentle", "warm", "touched", "relieved",
+        "shy", "crying", "mysterious")
 SLOW_CFG = 0.3
+
+
+def accent_scenes(v: Video, scenes: list[Scene]) -> list[int]:
+    """Senaryonun beats alanındaki sürpriz ve komik çekimler (sahne sırası, 0'dan); müzik orada susar."""
+    if v.story_mode != "senaryo":
+        return []
+    try:
+        beats = scenario._merge_parts(v.manual_story).get("beats") or {}
+    except scenario.ScenarioError:
+        return []
+    shots = [n for key in ("surprise", "funny") for n in (beats.get(key) or []) if isinstance(n, int)]
+    order = {s.order: i for i, s in enumerate(scenes)}
+    return sorted({order[n] for n in shots if n in order})
+
+
+def start_shorts(v: Video, wf: Workflow) -> bool:
+    """2 Kasım: öğrenme videosu bitince senaryodaki 3 Short arka planda kesilir (scripts/short_kes.py).
+    Çıktı teslim klasörünün yanında "<gün> günün 3 short videosu"; günlük data/shorts.log."""
+    if wf.content_type != "ingilizce" or v.story_mode != "senaryo":
+        return False
+    try:
+        shorts = scenario._merge_parts(v.manual_story).get("shorts")
+    except scenario.ScenarioError:
+        return False
+    if not isinstance(shorts, list) or len(shorts) < 3:
+        return False
+    script = ROOT_DIR / "scripts" / "short_kes.py"
+    if not script.exists():
+        return False
+    with (DATA_DIR / "shorts.log").open("ab") as out:
+        subprocess.Popen([sys.executable, str(script), "--video", str(v.id)], cwd=ROOT_DIR, stdout=out,
+                         stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return True
 
 
 class Stopped(Exception):
@@ -115,9 +158,11 @@ def voice_for(session: Session, wf: Workflow, scene: Scene) -> Path | None:
 def expressiveness(emotion: str, base: float) -> tuple[float, float]:
     e = emotion.lower()
     if any(k in e for k in STRONG):
-        return min(base + 0.15, 1.0), 0.4
+        return min(base + 0.25, 1.0), 0.4
     if any(k in e for k in CALM):
-        return max(base - 0.1, 0.25), 0.5
+        return max(base - 0.15, 0.25), 0.5
+    if any(k in e for k in LIVELY):
+        return min(base + 0.1, 1.0), 0.45
     return base, 0.5
 
 
@@ -523,6 +568,8 @@ class Job:
                 ass=ass,
                 out=final,
                 cuts=media.scene_cuts([s.setting for s in scenes], hard=shot_mode(wf)),
+                music_stops=media.music_stops([s.setting for s in scenes], [slot.start for slot in slots],
+                                              accent_scenes(v, scenes)) if shot_mode(wf) else [],
             ),
             work,
         )
@@ -545,6 +592,10 @@ class Job:
             update_progress(v, scenes, "birlestirme")
             session.add(v)
             session.commit()
+            try:
+                start_shorts(v, wf)
+            except OSError as exc:
+                log.warning("Short'lar kesilemedi: %s", exc)
 
     def add_cards(self, v: Video, wf: Workflow, final: Path, work: Path, width: int, height: int, settings: dict,
                   music: Path | None, scenes: list[Scene], slots: list[media.Slot],
