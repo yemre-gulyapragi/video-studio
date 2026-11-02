@@ -61,8 +61,9 @@ def accent_scenes(v: Video, scenes: list[Scene]) -> list[int]:
 
 
 def start_shorts(v: Video, wf: Workflow) -> bool:
-    """2 Kasım: öğrenme videosu bitince senaryodaki 3 Short arka planda kesilir (scripts/short_kes.py).
-    Çıktı teslim klasörünün yanında "<gün> günün 3 short videosu"; günlük data/shorts.log."""
+    """2 Kasım: öğrenme videosu bitince senaryodaki 3 Short arka planda kesilir (scripts/short_kes.py), sonra
+    yükleme paketi hazırlanır (scripts/yukleme_paketi.py). Short'lar teslim klasörünün yanında
+    "<gün> günün 3 short videosu"; günlük data/shorts.log."""
     if wf.content_type != "ingilizce" or v.story_mode != "senaryo":
         return False
     try:
@@ -71,12 +72,19 @@ def start_shorts(v: Video, wf: Workflow) -> bool:
         return False
     if not isinstance(shorts, list) or len(shorts) < 3:
         return False
-    script = ROOT_DIR / "scripts" / "short_kes.py"
-    if not script.exists():
+    # Short'lar ve yükleme paketi (YUKLEME_LISTESI.txt: bölüm zamanları, sabit yorum; CEVIRILER.txt: 10 dil)
+    # sırayla çalışır; paket Short klasörünün adını listeye yazar.
+    shorts_script = ROOT_DIR / "scripts" / "short_kes.py"
+    pack_script = ROOT_DIR / "scripts" / "yukleme_paketi.py"
+    if not shorts_script.exists():
         return False
+    runs = [[str(shorts_script), "--video", str(v.id)]]
+    if pack_script.exists():
+        runs.append([str(pack_script), str(v.id)])
+    chain = f"import subprocess, sys\nfor args in {runs!r}:\n    subprocess.run([sys.executable, *args])"
     with (DATA_DIR / "shorts.log").open("ab") as out:
-        subprocess.Popen([sys.executable, str(script), "--video", str(v.id)], cwd=ROOT_DIR, stdout=out,
-                         stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        subprocess.Popen([sys.executable, "-c", chain], cwd=ROOT_DIR, stdout=out, stderr=subprocess.STDOUT,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return True
 
 

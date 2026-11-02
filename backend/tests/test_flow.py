@@ -2706,7 +2706,9 @@ def test_finished_learning_video_starts_short_cutting(monkeypatch):
     wf = SimpleNamespace(content_type="ingilizce")
     story = json.dumps({"shots": [], "shorts": [{"shots": [1, 9]}, {"shots": [20, 30]}, {"shots": [40, 50]}]})
     assert worker.start_shorts(SimpleNamespace(id=7, story_mode="senaryo", manual_story=story), wf)
-    assert started[0][-2:] == ["--video", "7"]
+    chain = started[0][-1]
+    assert "'--video', '7'" in chain and "yukleme_paketi.py', '7'" in chain
+    compile(chain, "zincir", "exec")  # zincir geçerli Python
     two = json.dumps({"shots": [], "shorts": [{"shots": [1, 9]}, {"shots": [20, 30]}]})
     assert not worker.start_shorts(SimpleNamespace(id=8, story_mode="senaryo", manual_story=two), wf)
     assert not worker.start_shorts(SimpleNamespace(id=9, story_mode="ai", manual_story=story), wf)
