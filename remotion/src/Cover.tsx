@@ -2,6 +2,7 @@ import { AbsoluteFill, Img } from "remotion";
 
 // YouTube kapağı ve kanal görselleri (29 Ekim). Görsel FLUX ile ayrı çizilir (backend/app/thumbs.py); burada yazı
 // katmanı eklenir. Rakiplerden farkımız: yazı karakterin ağzından çıkan konuşma balonunda, köşede bölüm etiketi.
+// 2 Kasım: başarılı rakiplerin hepsinde en büyük yazı "Slow English"; sol altta dev sarı yazı olarak eklendi.
 
 export type CoverProps = {
   image: string; // data URI
@@ -21,7 +22,7 @@ const INK = "#1A0B3D";
 // Uzun metinde yazı küçülür; tek kelime dev, dört kelime iki satır.
 const bubbleFont = (text: string, unit: number) => {
   const longest = Math.max(...text.split(/\s+/).map((w) => w.length), 1);
-  return unit * Math.min(1.25, 7.2 / Math.max(longest, text.length / 2.2));
+  return unit * Math.min(1.0, 6.0 / Math.max(longest, text.length / 2.2));
 };
 
 const Bubble = ({ text, unit }: { text: string; unit: number }) => (
@@ -29,8 +30,8 @@ const Bubble = ({ text, unit }: { text: string; unit: number }) => (
     style={{
       position: "absolute",
       left: unit * 0.35,
-      top: unit * 1.15,
-      width: unit * 5.4,
+      top: unit * 1.35,
+      width: unit * 4.6,
       rotate: "-4deg",
       filter: `drop-shadow(0 ${unit * 0.08}px 0 ${INK})`,
     }}
@@ -146,26 +147,38 @@ export const Cover = ({ image, text, channel, level, episode, color, height }: C
   return (
     <AbsoluteFill style={{ background: INK }}>
       <Img src={image} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "saturate(1.25) contrast(1.08)" }} />
-      {/* sol tarafı hafif karart: balon ve etiketler okunsun */}
-      <AbsoluteFill style={{ background: "linear-gradient(90deg, rgba(26,11,61,0.45) 0%, rgba(26,11,61,0) 45%)" }} />
+      {/* sol alt köşeyi hafif karart: dev yazı okunsun */}
+      <AbsoluteFill style={{ background: "radial-gradient(ellipse at 0% 100%, rgba(26,11,61,0.6) 0%, rgba(26,11,61,0) 55%)" }} />
       <div style={{ position: "absolute", left: unit * 0.35, top: unit * 0.3, display: "flex", gap: unit * 0.15 }}>
-        <Chip bg={YELLOW} fg={INK} unit={unit}>
-          SLOW ENGLISH
-        </Chip>
         <Chip bg="white" fg={color} unit={unit}>
-          {level}
-        </Chip>
-      </div>
-      {text ? <Bubble text={text} unit={unit} /> : null}
-      <div style={{ position: "absolute", left: unit * 0.35, bottom: unit * 0.3, display: "flex", gap: unit * 0.15 }}>
-        <Chip bg={color} fg="white" unit={unit}>
-          {channel}
+          {level} LEVEL
         </Chip>
         {episode ? (
           <Chip bg={YELLOW} fg={INK} unit={unit}>
             EP {episode}
           </Chip>
         ) : null}
+      </div>
+      {text ? <Bubble text={text} unit={unit} /> : null}
+      <div style={{ position: "absolute", left: unit * 0.3, bottom: unit * 0.22, fontFamily: FONT }}>
+        <div
+          style={{
+            color: YELLOW,
+            fontSize: unit * 1.1,
+            lineHeight: 0.95,
+            WebkitTextStroke: `${unit * 0.06}px ${INK}`,
+            paintOrder: "stroke fill",
+            textShadow: `0 ${unit * 0.08}px 0 ${INK}`,
+            rotate: "-3deg",
+          }}
+        >
+          Slow English
+        </div>
+        <div style={{ marginTop: unit * 0.12, display: "flex" }}>
+          <Chip bg={color} fg="white" unit={unit}>
+            {channel}
+          </Chip>
+        </div>
       </div>
     </AbsoluteFill>
   );

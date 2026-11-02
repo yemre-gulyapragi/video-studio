@@ -201,12 +201,14 @@ def flux_prompt(style: str, action: str, setting: str, tags: list[str], camera: 
 
 # YouTube kapağı (29 Ekim, rakip kapak incelemesi): sahne görselleri kapak için fazla sakin ve uzaktı. Kapak ayrı
 # çizilir: yüze çok yakın, abartılı ifade, çizgi film efektleri, doygun renk; sol üçte bir konuşma balonuna boş kalır.
+# 2 Kasım (DG / Daily English World karşılaştırması): yüze çok yakın kapakta yer ve olay anlaşılmıyordu.
+# Rakiplerin tuttuğu kapak bütün durumu bir bakışta gösterir: mekân + karakterler + büyük bir nesne.
 THUMBNAIL_STYLE = (
-    "YouTube thumbnail for a cartoon series, extreme close-up: the characters' faces and upper bodies fill the right "
-    "two thirds of the frame, huge expressive eyes, very exaggerated cartoon facial expression, dynamic pose, "
-    "comic effect marks around the faces (sweat drops, motion lines, small stars or exclamation marks), "
-    "very saturated vivid colors, bright high-contrast lighting with a rim light, simple soft background that "
-    "matches the story, the left third of the frame is calm and uncluttered."
+    "YouTube thumbnail for a cartoon series, medium-wide shot that tells the whole situation at a glance: the place "
+    "is clearly visible, the characters are shown from head to knees in the right two thirds of the frame with very "
+    "exaggerated cartoon facial expressions and big gestures, one big story object is large and in sharp focus, "
+    "comic effect marks (sweat drops, motion lines, small stars), very saturated vivid colors, bright high-contrast "
+    "lighting with a rim light. The bottom-left corner of the frame is calm and uncluttered."
 )
 
 
